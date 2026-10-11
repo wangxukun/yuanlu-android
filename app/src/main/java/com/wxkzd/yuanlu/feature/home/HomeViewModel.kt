@@ -274,9 +274,16 @@ class HomeViewModel @Inject constructor(
         val historyItems = history?.items.orEmpty()
         val episodesSorted = episodes.orEmpty()
 
-        // ---- 为你推荐：learnLevel → CEFR 难度映射（对齐 Web LEVEL_MAPPING） ----
-        val level = profile?.learnLevel?.takeIf { it.isNotBlank() } ?: "General"
-        val targetDifficulties = LEVEL_MAPPING[level] ?: emptyList()
+        // ---- 为你推荐：难度档与 Web 服务端口径统一 ----
+        // 优先用 /api/user/profile 并入的语音评测推导等级 derivedLevel（CEFR 值
+        // 如 B2 → 相邻档），回退手动设置的 learnLevel（粗粒度档）
+        val derivedLevel =
+            profile?.derivedLevel?.takeIf { CEFR_EPISODE_MAPPING.containsKey(it) }
+        val level = derivedLevel
+            ?: profile?.learnLevel?.takeIf { it.isNotBlank() }
+            ?: "General"
+        val targetDifficulties = derivedLevel?.let { CEFR_EPISODE_MAPPING[it] }
+            ?: LEVEL_MAPPING[level] ?: emptyList()
         val (recLevel, recommended) = if (targetDifficulties.isNotEmpty()) {
             val matched = episodesSorted.filter { it.difficulty in targetDifficulties }
             if (matched.isEmpty()) "General" to episodesSorted.take(RECOMMEND_LIMIT)
@@ -297,7 +304,11 @@ class HomeViewModel @Inject constructor(
             continueListening = historyItems.drop(1),
             recommended = recommended,
             recommendedLevel = recLevel,
-            latestEpisodes = episodesSorted.take(LATEST_LIMIT)
+            // 「最新发布」严格按发布时间倒序（与 Web getRecentPublishedEpisodes 同口径）；
+            // 接口数组本身是推荐序，不能直接 take
+            latestEpisodes = episodesSorted
+                .sortedByDescending { it.publishAt.orEmpty() }
+                .take(LATEST_LIMIT)
         )
     }
 
@@ -363,11 +374,20 @@ class HomeViewModel @Inject constructor(
 
         val DAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
-        /** learnLevel → 剧集 CEFR 难度映射（对齐 Web episode.service 的 LEVEL_MAPPING） */
+        /** learnLevel → 剧集 CEFR 难度映射（对齐 Web speech-profile 的 LEVEL_MAPPING） */
         val LEVEL_MAPPING = mapOf(
             "Beginner" to listOf("A1", "A2"),
             "Intermediate" to listOf("B1", "B2"),
             "Advanced" to listOf("C1", "C2")
+        )
+
+        /** CEFR 推导等级 → 剧集难度档（含相邻档，对齐 Web speech-profile 的 CEFR_EPISODE_MAPPING） */
+        val CEFR_EPISODE_MAPPING = mapOf(
+            "A1" to listOf("A1", "A2"),
+            "A2" to listOf("A2", "B1"),
+            "B1" to listOf("B1", "B2"),
+            "B2" to listOf("B2", "C1"),
+            "C1" to listOf("C1", "C2")
         )
     }
 }

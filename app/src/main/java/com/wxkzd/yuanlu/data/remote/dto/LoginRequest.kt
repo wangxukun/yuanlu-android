@@ -94,6 +94,8 @@ data class UserProfileDto(
     val nickname: String? = null,
     val bio: String? = null,
     val learnLevel: String? = null,
+    /** 语音评测推导的 CEFR 等级（服务端 ≥5 次评测才返回；否则 null） */
+    val derivedLevel: String? = null,
     val avatarUrl: String? = null,
     val avatarFileName: String? = null,
     val dailyStudyGoalMins: Int? = null,
@@ -108,6 +110,7 @@ data class UserProfileDto(
         avatarFileName = avatarFileName,
         bio = bio,
         learnLevel = learnLevel,
+        derivedLevel = derivedLevel,
         email = user?.email,
         phone = user?.phone,
         role = user?.role,

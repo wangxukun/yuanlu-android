@@ -171,6 +171,8 @@ data class UserProfile(
     val avatarFileName: String? = null,
     val bio: String? = null,
     val learnLevel: String? = null,
+    /** 语音评测推导的 CEFR 等级（≥5 次评测才有值；主页推荐难度过滤优先用它） */
+    val derivedLevel: String? = null,
     val email: String? = null,
     val phone: String? = null,
     val role: String? = null,   // USER | PREMIUM | ADMIN
