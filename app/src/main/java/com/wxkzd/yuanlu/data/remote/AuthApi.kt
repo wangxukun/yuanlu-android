@@ -29,8 +29,19 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Query
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class SubscriptionStatusDto(
+    val role: String,
+    val expiryDate: String? = null,
+    val expiryAt: String? = null
+)
 
 interface AuthApi {
+    @GET("api/user/subscription/status")
+    suspend fun subscriptionStatus(): SubscriptionStatusDto
+
     @POST("api/auth/mobile/token")
     suspend fun login(@Body request: LoginRequest): ApiResponse<LoginResponseData>
 

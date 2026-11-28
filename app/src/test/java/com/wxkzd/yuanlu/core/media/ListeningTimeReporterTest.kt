@@ -124,6 +124,7 @@ class ListeningTimeReporterTest {
 
 /** 只记录 reportListeningSeconds 调用；其余方法本测试不会触达 */
 private class RecordingAuthRepository : AuthRepository {
+    override suspend fun getSubscriptionStatus() = Result.NetworkError
     val calls = mutableListOf<Int>()
 
     override suspend fun reportListeningSeconds(seconds: Int): Result<Unit> {

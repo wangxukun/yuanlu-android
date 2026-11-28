@@ -11,6 +11,12 @@ data class SmsSendStatus(
     val requireCaptcha: Boolean = false
 )
 
+data class SubscriptionStatus(
+    val role: String,
+    val expiryDate: String?,
+    val expiryAt: String?
+)
+
 interface AuthRepository {
     suspend fun loginWithPassword(email: String, password: String): Result<Unit>
     suspend fun loginWithSms(phone: String, code: String): Result<Unit>
@@ -30,6 +36,7 @@ interface AuthRepository {
 
     /** 当前登录用户资料 */
     suspend fun getProfile(): Result<UserProfile>
+    suspend fun getSubscriptionStatus(): Result<SubscriptionStatus>
 
     // ---------- 个人中心 ----------
 

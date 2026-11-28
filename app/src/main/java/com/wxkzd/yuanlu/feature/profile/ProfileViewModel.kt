@@ -2,11 +2,15 @@ package com.wxkzd.yuanlu.feature.profile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.wxkzd.yuanlu.core.auth.TokenSource
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.UserProfile
 import com.wxkzd.yuanlu.domain.repository.AuthRepository
+import com.wxkzd.yuanlu.domain.repository.SubscriptionStatus
 import com.wxkzd.yuanlu.feature.favorites.FavoriteCenter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,32 +23,74 @@ data class ProfileUiState(
     /** 下拉刷新中（静默重载，保留现有用户卡，仅顶部转圈） */
     val isRefreshing: Boolean = false,
     val error: String? = null,
-    val profile: UserProfile? = null
+    val profile: UserProfile? = null,
+    val subscription: SubscriptionStatus? = null
 )
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val favoriteCenter: FavoriteCenter
+    private val favoriteCenter: FavoriteCenter,
+    tokenSource: TokenSource
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
-    /** 登录态变化时由 UI 层调用（游客 → 清空；登录 → 拉取资料） */
-    fun onAuthStateChanged(loggedIn: Boolean) {
-        if (!loggedIn) {
-            _uiState.value = ProfileUiState()
-            return
+    private var sessionToken: String? = null
+    private var profileJob: Job? = null
+    private var subscriptionJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            tokenSource.tokenFlow.collect { token ->
+                val nextToken = token?.takeIf { it.isNotBlank() }
+                if (sessionToken == nextToken) return@collect
+                sessionToken = nextToken
+                profileJob?.cancel()
+                subscriptionJob?.cancel()
+                _uiState.value = ProfileUiState()
+                if (nextToken != null) {
+                    load()
+                    refreshSubscription()
+                }
+            }
         }
-        if (_uiState.value.profile != null || _uiState.value.isLoading) return
+    }
+
+    fun refreshSubscription() {
+        val requestToken = sessionToken ?: return
+        if (subscriptionJob?.isActive == true) return
+        subscriptionJob = viewModelScope.launch {
+            val result = authRepository.getSubscriptionStatus()
+            ensureActive()
+            if (sessionToken != requestToken) return@launch
+            when (result) {
+                is Result.Success -> _uiState.update { it.copy(subscription = result.data) }
+                is Result.Error -> {
+                    if (result.code == 401 || result.code == 403 || result.code == 404) {
+                        _uiState.update { it.copy(subscription = null) }
+                    }
+                }
+                Result.NetworkError -> Unit
+            }
+        }
+    }
+
+    /** 错误态点击重试：同时重拉资料与订阅状态，避免首次断网恢复后缺角色标识 */
+    fun retry() {
         load()
+        refreshSubscription()
     }
 
     fun load() {
-        _uiState.update { it.copy(isLoading = true, error = null) }
-        viewModelScope.launch {
-            when (val result = authRepository.getProfile()) {
+        if (sessionToken == null) return
+        profileJob?.cancel()
+        _uiState.update { it.copy(isLoading = true, isRefreshing = false, error = null) }
+        profileJob = viewModelScope.launch {
+            val result = authRepository.getProfile()
+            ensureActive()
+            when (result) {
                 is Result.Success -> _uiState.update {
                     it.copy(isLoading = false, profile = result.data)
                 }
@@ -60,10 +106,13 @@ class ProfileViewModel @Inject constructor(
 
     /** 下拉刷新：绕过"已有资料即跳过"的守卫强制重拉（静默，不打断现有用户卡） */
     fun refresh() {
-        if (_uiState.value.isRefreshing) return
+        if (sessionToken == null || profileJob?.isActive == true) return
+        refreshSubscription()
         _uiState.update { it.copy(isRefreshing = true) }
-        viewModelScope.launch {
-            when (val result = authRepository.getProfile()) {
+        profileJob = viewModelScope.launch {
+            val result = authRepository.getProfile()
+            ensureActive()
+            when (result) {
                 is Result.Success -> _uiState.update {
                     it.copy(isRefreshing = false, error = null, profile = result.data)
                 }
@@ -82,7 +131,6 @@ class ProfileViewModel @Inject constructor(
             authRepository.logout()
             // 清空全局收藏态，避免下一账号/游客态读到上一用户的收藏覆盖值
             favoriteCenter.clear()
-            _uiState.value = ProfileUiState()
         }
     }
 }

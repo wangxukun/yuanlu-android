@@ -19,6 +19,7 @@ import com.wxkzd.yuanlu.domain.model.UserProfile
 import com.wxkzd.yuanlu.domain.model.WeeklyActivityItem
 import com.wxkzd.yuanlu.domain.repository.AuthRepository
 import com.wxkzd.yuanlu.domain.repository.SmsSendStatus
+import com.wxkzd.yuanlu.domain.repository.SubscriptionStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -157,6 +158,9 @@ class AuthRepositoryImpl @Inject constructor(
             }
         }
     }
+
+    override suspend fun getSubscriptionStatus(): Result<SubscriptionStatus> =
+        fetchSubscriptionStatus(api)
 
     override suspend fun getProfile(): Result<UserProfile> {
         return withContext(Dispatchers.IO) {
@@ -390,28 +394,44 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
-    /**
-     * 解析后端 4xx/5xx 响应体（{ success, error | message }），提取用户可读文案；
-     * 解析失败时回退为带状态码的通用提示。读取后关闭 body 防止连接泄漏。
-     */
-    private fun HttpException.errorMessage(): String {
-        val body = try {
-            response()?.errorBody()?.string()
-        } catch (_: Exception) {
-            null
-        }
-        val parsed = body?.let {
-            runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull()
-        }
-        return parsed?.get("error").asText()
-            ?: parsed?.get("message").asText()
-            ?: "请求失败（HTTP ${code()}）"
-    }
-
-    /** 安全读取 JSON 字段文本：非原始类型（对象/数组/JSON null）返回 null 而非抛异常 */
-    private fun JsonElement?.asText(): String? =
-        (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
 }
+
+internal suspend fun fetchSubscriptionStatus(api: AuthApi): Result<SubscriptionStatus> {
+    return withContext(Dispatchers.IO) {
+        try {
+            val status = api.subscriptionStatus()
+            Result.Success(SubscriptionStatus(status.role, status.expiryDate, status.expiryAt))
+        } catch (e: HttpException) {
+            Result.Error(e.code(), e.errorMessage())
+        } catch (_: IOException) {
+            Result.NetworkError
+        } catch (_: kotlinx.serialization.SerializationException) {
+            Result.Error(0, "订阅状态格式无效")
+        }
+    }
+}
+
+/**
+ * 解析后端 4xx/5xx 响应体（{ success, error | message }），提取用户可读文案；
+ * 解析失败时回退为带状态码的通用提示。读取后关闭 body 防止连接泄漏。
+ */
+private fun HttpException.errorMessage(): String {
+    val body = try {
+        response()?.errorBody()?.string()
+    } catch (_: Exception) {
+        null
+    }
+    val parsed = body?.let {
+        runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull()
+    }
+    return parsed?.get("error").asText()
+        ?: parsed?.get("message").asText()
+        ?: "请求失败（HTTP ${code()}）"
+}
+
+/** 安全读取 JSON 字段文本：非原始类型（对象/数组/JSON null）返回 null 而非抛异常 */
+private fun JsonElement?.asText(): String? =
+    (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
 
 /**
  * user_profile 行缺失（404）时的兜底资料：以 JWT 会话声明补齐身份字段，

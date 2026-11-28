@@ -2,22 +2,33 @@
 
 ## 当前交接 · 2026-11-28
 
+**任务 02（只读订阅状态）已完成（DONE）；下一任务为 03 · 核实后台服务并补播放队列与续播。**
+
+| 交接项 | 记录 |
+|---|---|
+| Git | Android 当前分支 `feature/weapp-migration`，准备提交任务 02（基于 `186b728c742e40566eb3ccd00adc81cc53bcab9b`）。参考 Worktree `yuanlu-weapp-traditional` 为 detached HEAD `3b94b8e62318b8c80537298a176171effd4bb972`（工作区干净），后端 `yuanlu` 位于 `feat/android-app` `476df311ddadd4b543565b705250995282369fa3`（未改动）。 |
+| 任务 02 交付范围 | 7 个生产 Kotlin 文件、7 个 JVM 测试文件（含新增 `AuthInterceptorTest.kt`、`AuthRepositorySubscriptionTest.kt`）、1 个真机 UI 测试文件（`ProfileScreenSubscriptionTest.kt`）及本任务板。IDE 本地改动 `.idea/deploymentTargetSelector.xml` 与未跟踪 `.idea/doNotAskNotifications.xml` 保持不提交。 |
+| 已实现（任务 02） | `AuthApi` 与仓库（`withContext(Dispatchers.IO)`）读取 `GET /api/user/subscription/status`，解析角色和两个可空到期字段。“我的”在登录、页面恢复、下拉刷新及错误态点击“点击重试”时刷新订阅状态，退出或换号清空上一会话状态并拦截旧会话在途响应写回；短时断网及 5xx 保留同一会话最近一次成功结果，401/403/404 清除订阅状态。延迟 401 仅能清除原请求使用的令牌，`/api/auth/**` 401 与业务 403 不清除登录态。 |
+| 已执行的构建和测试 | `:app:testDebugUnitTest` 通过，200 条（0 失败、0 错误、0 跳过），涵盖拦截器迟到 401/403、裸 JSON 序列化与错误码映射、ViewModel 断网重试与切号并发隔离。`:app:assembleDebug`、`:app:assembleDebugAndroidTest` 通过。`:app:connectedDebugAndroidTest` 因拉取 UTP 依赖时 `maven.aliyun.com` TLS 握手失败未执行，改用 `adb install -r -t` + `adb shell am instrument` 在华为 LYA-AL00（Android 10）直跑 `ProfileScreenSubscriptionTest` 3/3 通过（内存替身，未触碰设备真实登录态）：验证游客态、登录高级会员、断网保持、自然到期转普通用户、管理员无到期日显示“管理员”+“控制台”、初始断网点击重试恢复与退出回游客态。既有未改动的 `ComponentsTest` 存在 2 条旧英文文案断言失败（超出任务 02 范围未改动）。线上联调：原账号显示“高级会员”，退后台回前台返回 HTTP 200，换号显示“普通用户”且旧标识消失。用户确认上述证据满足任务 02 结项。 |
+| 阻塞与待验证 | 任务 02 已结项。后续任务的后端决策仍见 B1–B6（任务 03 专属用例依赖 B1，离线保留策略见 B5，普通剧集与后台播放/队列/进度链路可先行）。 |
+| 下一位 AI 工具 | 进入任务 03：先实机/源码复核后台播放服务与 MediaSession 链路，再补齐播放队列、上一集/下一集切集联动及续播/进度听时上报边界。 |
+
 两阶段源码审计已完成。第一阶段核对页面，第二阶段对照服务端路由、服务层与两端实际调用。W/app.json 的 29 个页面中，**6 个主流程已实现、14 个部分实现、9 个未实现**。锁屏播放、音频互斥、账号权限和真实接口效果等跨页结果另外列为**待验证**。这些数字按页面主流程统计，不代表通过验收的比例。证据、Git 快照、路径缩写与完整矩阵见 [迁移规格](MIGRATION_SPEC.md)。
 
 | 事项 | 状态 | 交接依据 |
 |---|---|---|
 | 基准和已有实现盘点 | 源码审计已完成 | W 的固定提交 3b94b8e62318b8c80537298a176171effd4bb972；Android 的 feature/weapp-migration 起点 944534413de6510a2ffa79f0e988e77ebbfafa64。既有 IDE 差异、AGENTS.md 的暂存/工作区状态见规格第 1 节 |
 | 后端接口契约 | 源码审计已完成 | 后端 feat/android-app @ 476df311ddadd4b543565b705250995282369fa3。规格第 6 节逐项列出 84 个路径的守卫、输入、响应和适配。部署版本、实际网络样本、账号及支付渠道待确认 |
-| 构建、自动化测试、真机和视觉对照 | 待验证 | 本轮未执行。现有测试位于 A/app/src/test、A/app/src/androidTest 和 W/scripts。本轮只更新管理文档 |
+| 构建、自动化测试、真机和视觉对照 | 任务 02 主流程已验证 | 任务 02 的构建、单测和真机结果见当前交接。其余模块按各任务验收。 |
 
 ## 建议开发顺序
 
-01 为已完成的源码审计。02–11 为待开发或待验收任务。**首个开发任务为 02 的只读权益闭环**。04 的公开发现页和 03 的播放器实机基线可独立进行。B1–B6 是需要决定的后端事项，仅影响对应功能。
+01 的源码审计已完成。02 的客户端实现、单测和真机主流程联调已完成，边界场景见当前交接。03–11 待开发或待验收。04 的公开发现页和 03 的播放器实机基线可独立进行。B1–B6 是需要决定的后端事项，仅影响对应功能。
 
 | 顺序 / 任务 | 依赖与改动落点 | 完成条件 |
 |---|---|---|
 | 01 · 接口源码审计（已完成） | 固定 W、Android 客户端及当前 S 工作树 | 逐项列出处理器、调用方及 Android 适配要求；已确认共享评测日额、历史试用裁剪、资源 TTL、进度/通知别名与资料写入。线上样本留给模块联调 |
-| 02 · 接入只读订阅状态（首个开发任务） | 依赖 01；沿用 AuthApi、AuthRepository、tokenFlow。调用 GET /api/user/subscription/status，在“我的”角色标识接入一个真实消费处 | 能解析裸 role、可空 expiryDate/expiryAt；游客不请求，登录/回前台能校正旧 JWT，退出/换号不显示上个账号数据。覆盖免费、有效、过期、ADMIN、无到期日和暂时断网。401 与业务403分开；无需支付、改库或新接口 |
+| 02 · 接入只读订阅状态（DONE） | 依赖 01；沿用 AuthApi、AuthRepository、tokenFlow，使用 GET /api/user/subscription/status 驱动“我的”角色标识 | Debug 构建、200 条单测、真机 UI 边界测试（含管理员/自然到期/断网重试/退出回游客）及线上回前台刷新/换号已通过，用户确认结项。 |
 | 03 · 核实后台服务并补播放队列与续播 | 先实机复核现有链路；依赖 01 的进度/听时契约，专属用例另依赖 02/B1。落点 K/core/media、K/feature/player 及 K/Navigation.kt | 单集/路径均能查看队列、切上一集/下一集，切集后封面、字幕和上报一起切换。测暂停、拖动、播完、锁屏、耳机拔出、睡眠、重启、断网；以 PATCH 绝对秒和 POST 增量秒分别核对历史与听时；重复生命周期事件不得重复累计 |
 | 04 · 对齐发现、频道与搜索 | 依赖 01 的频道/搜索契约。沿用 K/feature/discover，注册独立搜索目的地 | 发现与全部频道读同源排序、封面和计数；标签对应实际列表；内联关键词能带入全部结果页，进详情后可回；同名频道首次请求失败后点重试会重新请求 |
 | 05 · 补齐剧集详情、离线与文稿 | 依赖 01–03；专属字幕/PDF 等价验收需 B1 结论，离线保留策略见 B5。沿用 K/feature/player、content 仓库与“我的”离线容量入口；参考 W/utils/download-manager.js、W/components/{transcript-preview,ai-deep-dive} | 音频缓存有进度、并发去重、重试、离线命中、移除及容量展示；验证签名过期与磁盘不足。免费用户看版式预览，会员导出/打开 PDF。解读探测/生成、评论删除/举报及分享落地各有成功与失败反馈 |

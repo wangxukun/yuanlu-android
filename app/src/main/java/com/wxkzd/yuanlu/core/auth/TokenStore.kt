@@ -65,6 +65,12 @@ class TokenStore @Inject constructor(
         }
     }
 
+    suspend fun clearIfCurrent(token: String) {
+        context.dataStore.edit { preferences ->
+            if (preferences[TOKEN_KEY] == token) preferences.remove(TOKEN_KEY)
+        }
+    }
+
     suspend fun getToken(): String? {
         return context.dataStore.data.first()[TOKEN_KEY]
     }

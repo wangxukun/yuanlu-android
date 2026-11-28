@@ -472,6 +472,7 @@ private class FakeUserAuthRepository(
     var bindEmailError: Result.Error? = null,
     var deleteAccountError: Result.Error? = null
 ) : AuthRepository {
+    override suspend fun getSubscriptionStatus() = Result.NetworkError
     override suspend fun reportListeningSeconds(seconds: Int): Result<Unit> =
         Result.Success(Unit)
     var updateCalls = 0

@@ -53,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.wxkzd.yuanlu.domain.model.UserProfile
 import com.wxkzd.yuanlu.theme.ThemeMode
@@ -88,8 +90,8 @@ fun ProfileScreen(
         scope.launch { snackbarHostState.showSnackbar("$label 即将上线") }
     }
 
-    LaunchedEffect(isLoggedIn) {
-        viewModel.onAuthStateChanged(isLoggedIn)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshSubscription()
     }
 
     // 个人中心保存资料后（revision 自增）刷新本页用户卡（对齐 Web updateSession 后 fetchProfile）
@@ -118,7 +120,7 @@ fun ProfileScreen(
                 } else {
                     UserCard(
                         uiState = uiState,
-                        onRetry = viewModel::load
+                        onRetry = viewModel::retry
                     )
                 }
 
@@ -137,7 +139,7 @@ fun ProfileScreen(
                     if (isLoggedIn) {
                         MenuRow("个人中心", Icons.Filled.Person, MaterialTheme.colorScheme.primary) { onOpenPersonalCenter() }
                         MenuRow("我的订阅", Icons.Filled.CreditCard, MaterialTheme.colorScheme.secondary) { comingSoon("我的订阅") }
-                        if (uiState.profile?.role == "ADMIN") {
+                        if (uiState.subscription?.role == "ADMIN") {
                             MenuRow("控制台", Icons.Filled.Computer, MaterialTheme.colorScheme.error) { comingSoon("控制台") }
                         }
                     }
@@ -319,7 +321,7 @@ private fun UserCard(uiState: ProfileUiState, onRetry: () -> Unit) {
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            RoleBadge(profile.role)
+                            uiState.subscription?.let { RoleBadge(it.role) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         profile.email?.let {
