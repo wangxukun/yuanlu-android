@@ -2,6 +2,7 @@ package com.wxkzd.yuanlu.data.remote
 
 import com.wxkzd.yuanlu.core.network.ApiResponse
 import com.wxkzd.yuanlu.data.remote.dto.ChannelDataDto
+import com.wxkzd.yuanlu.data.remote.dto.ChannelSummaryDto
 import com.wxkzd.yuanlu.data.remote.dto.CommentDto
 import com.wxkzd.yuanlu.data.remote.dto.CreateCommentRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.DictResponseDto
@@ -96,9 +97,13 @@ interface ContentApi {
     @GET("api/tag/list")
     suspend fun tagList(@Query("query") query: String? = null): List<TagDto>
 
-    /** 信封：data = { platformName, podcastCount, topShows, topEpisodes } */
+    /** 信封：data = [{ name, coverUrl, podcastCount, episodeCount, totalPlays }] */
+    @GET("api/channels")
+    suspend fun channels(): ApiResponse<List<ChannelSummaryDto>>
+
+    /** 信封：data = { platformName, podcastCount, topShows, topEpisodes }（单次路径编码） */
     @GET("api/channel/{name}")
-    suspend fun channel(@Path(value = "name", encoded = true) name: String): ApiResponse<ChannelDataDto>
+    suspend fun channel(@Path("name") name: String): ApiResponse<ChannelDataDto>
 
     /** 裸数组：按剧集倒序的评论（含用户信息/点赞数/当前用户点赞态） */
     @GET("api/comment/list")

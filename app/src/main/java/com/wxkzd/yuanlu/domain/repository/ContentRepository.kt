@@ -2,6 +2,7 @@ package com.wxkzd.yuanlu.domain.repository
 
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.ChannelData
+import com.wxkzd.yuanlu.domain.model.ChannelSummary
 import com.wxkzd.yuanlu.domain.model.DictEntry
 import com.wxkzd.yuanlu.domain.model.Comment
 import com.wxkzd.yuanlu.domain.model.Episode
@@ -43,11 +44,14 @@ interface ContentRepository {
     /** 播客详情（头部信息 + 同频道推荐） */
     suspend fun getPodcastDetail(podcastid: String): Result<PodcastDetail>
 
-    /** 按标题/描述/标签搜索播客 */
-    suspend fun searchPodcasts(query: String): Result<List<Podcast>>
+    /** 按标题/描述/标签搜索播客（limit 上限 50，发现页默认 20，独立搜索页 40） */
+    suspend fun searchPodcasts(query: String, limit: Int = 20): Result<List<Podcast>>
 
     /** 分类标签 */
     suspend fun getTags(query: String? = null): Result<List<Tag>>
+
+    /** 推荐频道列表（服务端聚合排序、封面、档数与集数，发现页与全部频道页同源） */
+    suspend fun getChannels(): Result<List<ChannelSummary>>
 
     /** 频道（平台）聚合页数据 */
     suspend fun getChannel(name: String): Result<ChannelData>

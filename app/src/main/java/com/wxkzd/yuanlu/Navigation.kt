@@ -36,6 +36,7 @@ import com.wxkzd.yuanlu.feature.auth.AppViewModel
 import com.wxkzd.yuanlu.feature.auth.LoginSheet
 import com.wxkzd.yuanlu.feature.discover.ChannelRoute
 import com.wxkzd.yuanlu.feature.discover.ChannelListRoute
+import com.wxkzd.yuanlu.feature.discover.SearchRoute
 import com.wxkzd.yuanlu.feature.favorites.FavoritesRoute
 import com.wxkzd.yuanlu.feature.history.HistoryRoute
 import com.wxkzd.yuanlu.feature.intensive.IntensiveListeningRoute
@@ -174,6 +175,7 @@ private fun AppNavHost(
                         onOpenChannel = { open(ChannelNav(it)) },
                         onOpenEpisode = { open(PlayerNav(it)) },
                         onViewAllChannels = { open(ChannelListNav) },
+                        onOpenSearch = { open(SearchNav(it)) },
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
                         vocabularyViewModel = vocabularyViewModel,
@@ -302,7 +304,19 @@ private fun AppNavHost(
                 }
                 entry<ChannelListNav> {
                     ChannelListRoute(
+                        onBack = { back() },
                         onOpenChannel = { open(ChannelNav(it)) }
+                    )
+                }
+                entry<SearchNav> { key ->
+                    SearchRoute(
+                        initialQuery = key.query,
+                        onBack = { back() },
+                        onOpenPodcast = { open(PodcastDetailNav(it)) },
+                        onGoDiscover = {
+                            mainSelectedTab = 1
+                            while (backStack.size > 1) backStack.removeLastOrNull()
+                        }
                     )
                 }
             }

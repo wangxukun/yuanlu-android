@@ -51,6 +51,7 @@ fun MainScreen(
     onOpenChannel: (String) -> Unit,
     onOpenEpisode: (String) -> Unit,
     onViewAllChannels: () -> Unit,
+    onOpenSearch: (String) -> Unit = {},
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     // 生词本 VM 由 AppNavHost 以 Activity 作用域创建（与播放壳同款），
@@ -111,7 +112,8 @@ fun MainScreen(
                     viewModel = hiltViewModel<DiscoverViewModel>(),
                     onOpenPodcast = onOpenPodcast,
                     onOpenChannel = onOpenChannel,
-                    onViewAllChannels = onViewAllChannels
+                    onViewAllChannels = onViewAllChannels,
+                    onOpenSearch = onOpenSearch
                 )
                 // 生词本：列表 + 全屏卡片复习（游客引导，对齐 Web /library/vocabulary）
                 2 -> {

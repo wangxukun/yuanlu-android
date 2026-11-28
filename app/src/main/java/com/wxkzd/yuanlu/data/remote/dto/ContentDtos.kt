@@ -1,6 +1,7 @@
 package com.wxkzd.yuanlu.data.remote.dto
 
 import com.wxkzd.yuanlu.domain.model.ChannelData
+import com.wxkzd.yuanlu.domain.model.ChannelSummary
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.EpisodePage
 import com.wxkzd.yuanlu.domain.model.Podcast
@@ -204,6 +205,24 @@ data class EpisodePageDto(
         episodes = episodes.map { it.toDomain() },
         total = total,
         hasMore = hasMore
+    )
+}
+
+/** /api/channels 的 data 项（服务端聚合排序、品牌横幅或代表封面与集数） */
+@Serializable
+data class ChannelSummaryDto(
+    val name: String = "",
+    val coverUrl: String? = null,
+    val podcastCount: Int = 0,
+    val episodeCount: Int = 0,
+    val totalPlays: Int = 0
+) {
+    fun toDomain() = ChannelSummary(
+        name = name,
+        coverUrl = coverUrl,
+        podcastCount = podcastCount,
+        episodeCount = episodeCount,
+        totalPlays = totalPlays
     )
 }
 

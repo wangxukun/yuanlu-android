@@ -2,16 +2,18 @@ package com.wxkzd.yuanlu.feature.discover
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.wxkzd.yuanlu.core.auth.AuthSessionEvent
 import com.wxkzd.yuanlu.core.auth.TokenSource
 import com.wxkzd.yuanlu.core.auth.toAuthSessionEvents
 import com.wxkzd.yuanlu.core.network.Result
+import com.wxkzd.yuanlu.domain.model.ChannelSummary
 import com.wxkzd.yuanlu.domain.model.Podcast
 import com.wxkzd.yuanlu.domain.model.Tag
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,12 +21,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-
-/** 频道入口条目（由播客列表按 platform 聚合） */
-data class ChannelEntry(
-    val name: String,
-    val podcastCount: Int
-)
 
 data class DiscoverUiState(
     val isLoading: Boolean = true,
@@ -38,11 +34,11 @@ data class DiscoverUiState(
     val tags: List<Tag> = emptyList(),
     val selectedTag: Tag? = null,
     val podcasts: List<Podcast> = emptyList(),
-    // ---- 区块数据（均由全量播客列表客户端派生） ----
-    val trending: List<Podcast> = emptyList(),      // totalPlays 降序 TOP10
-    val editorPicks: List<Podcast> = emptyList(),   // isEditorPick
-    val newPodcasts: List<Podcast> = emptyList(),   // createAt 降序前 8
-    val channels: List<ChannelEntry> = emptyList()  // platform 聚合 + 播客数
+    // ---- 区块数据（播客区块由列表派生，频道直读 /api/channels 服务端同源排序与封面） ----
+    val trending: List<Podcast> = emptyList(),           // totalPlays 降序 TOP10
+    val editorPicks: List<Podcast> = emptyList(),        // isEditorPick
+    val newPodcasts: List<Podcast> = emptyList(),        // createAt 降序前 8
+    val channels: List<ChannelSummary> = emptyList()     // GET /api/channels 同源顺序
 )
 
 @OptIn(FlowPreview::class)
@@ -62,10 +58,6 @@ class DiscoverViewModel @Inject constructor(
     private var loadJob: Job? = null
 
     init {
-        // 订阅全局会话事件：VM 生命周期与 Main 导航项一致，账号切换后不会重建，
-        // 必须由会话流驱动数据轮换。发现页为公开内容：
-        // - 登录/换号 → 清空后整页重拉（新账号视角的数据）；
-        // - 登出 → 同样清空旧缓存，但立即以游客态重拉，保住「游客可浏览」体验。
         viewModelScope.launch {
             tokenSource.tokenFlow.toAuthSessionEvents().collect {
                 loadJob?.cancel()
@@ -97,30 +89,35 @@ class DiscoverViewModel @Inject constructor(
             else it.copy(isLoading = true, error = null)
         }
         loadJob = viewModelScope.launch {
-            val tagsResult = contentRepository.getTags()
-            val podcastsResult = contentRepository.getPodcasts()
+            val (podcastsResult, channelsResult) = coroutineScope {
+                val podcastsDeferred = async { contentRepository.getPodcasts() }
+                val channelsDeferred = async { contentRepository.getChannels() }
+                podcastsDeferred.await() to channelsDeferred.await()
+            }
 
             when (podcastsResult) {
                 is Result.Success -> {
                     val podcasts = podcastsResult.data
-                    val tags = (tagsResult as? Result.Success)?.data ?: emptyList()
-                    _uiState.update {
-                        it.copy(
+                    // 分类标签由实际播客列表派生（按命中播客数降序），保证每个筛选标签至少命中 1 档播客
+                    val derivedTags = deriveTagsFromPodcasts(podcasts)
+                    // 频道列表直读 GET /api/channels（软失败仅隐藏模块，不阻断整页）
+                    val channels = (channelsResult as? Result.Success)?.data ?: emptyList()
+                    _uiState.update { state ->
+                        val nextSelectedTag = state.selectedTag
+                            ?.takeIf { sel -> derivedTags.any { it.id == sel.id } }
+                        state.copy(
                             isLoading = false,
                             isRefreshing = false,
                             podcasts = podcasts,
-                            tags = tags,
+                            tags = derivedTags,
+                            selectedTag = nextSelectedTag,
                             trending = podcasts.sortedByDescending { p -> p.totalPlays }.take(TRENDING_LIMIT),
                             editorPicks = podcasts.filter { p -> p.isEditorPick },
                             newPodcasts = podcasts
                                 .filter { p -> p.createAt != null }
                                 .sortedByDescending { p -> p.createAt }
                                 .take(NEW_LIMIT),
-                            channels = podcasts
-                                .groupBy { p -> p.platform }
-                                .filterKeys { name -> !name.isNullOrBlank() }
-                                .map { (name, group) -> ChannelEntry(name!!, group.size) }
-                                .sortedByDescending { entry -> entry.podcastCount }
+                            channels = channels
                         )
                     }
                 }
@@ -172,5 +169,21 @@ class DiscoverViewModel @Inject constructor(
     companion object {
         const val TRENDING_LIMIT = 10
         const val NEW_LIMIT = 8
+
+        /** 从实际播客列表聚合标签（按命中播客数降序，保证每项均命中真实播客） */
+        fun deriveTagsFromPodcasts(podcasts: List<Podcast>): List<Tag> {
+            val counts = LinkedHashMap<Int, Pair<Tag, Int>>()
+            for (podcast in podcasts) {
+                val seenInPodcast = HashSet<Int>()
+                for (tag in podcast.tags) {
+                    if (tag.name.isBlank() || !seenInPodcast.add(tag.id)) continue
+                    val prev = counts[tag.id]
+                    counts[tag.id] = if (prev == null) tag to 1 else prev.first to (prev.second + 1)
+                }
+            }
+            return counts.values
+                .sortedWith(compareByDescending<Pair<Tag, Int>> { it.second }.thenBy { it.first.name })
+                .map { it.first }
+        }
     }
 }

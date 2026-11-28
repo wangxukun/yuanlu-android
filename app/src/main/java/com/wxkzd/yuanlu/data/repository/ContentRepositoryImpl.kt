@@ -82,8 +82,8 @@ class ContentRepositoryImpl @Inject constructor(
     override suspend fun getPodcastDetail(podcastid: String): Result<PodcastDetail> =
         call { api.podcastDetail(podcastid).toDomain() }
 
-    override suspend fun searchPodcasts(query: String): Result<List<Podcast>> = call {
-        val response = api.searchPodcasts(query)
+    override suspend fun searchPodcasts(query: String, limit: Int): Result<List<Podcast>> = call {
+        val response = api.searchPodcasts(query, limit)
         val data = response.data
         if (!response.success || data == null) {
             throw IOException(response.error ?: "搜索失败")
@@ -93,6 +93,15 @@ class ContentRepositoryImpl @Inject constructor(
 
     override suspend fun getTags(query: String?): Result<List<Tag>> =
         call { api.tagList(query).map { it.toDomain() } }
+
+    override suspend fun getChannels(): Result<List<com.wxkzd.yuanlu.domain.model.ChannelSummary>> = call {
+        val response = api.channels()
+        val data = response.data
+        if (!response.success || data == null) {
+            throw IOException(response.error ?: "加载频道失败")
+        }
+        data.map { it.toDomain() }
+    }
 
     override suspend fun getChannel(name: String): Result<ChannelData> = call {
         val response = api.channel(name)

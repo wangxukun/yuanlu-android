@@ -23,6 +23,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object ChannelListNav : NavKey
 
+/** 独立播客搜索结果页（支持从发现页内联搜索带入初始关键词 q） */
+@Serializable data class SearchNav(val query: String = "") : NavKey
+
 /** 个人中心（旅程数据/里程碑/最近听过/账号与安全），需登录 */
 @Serializable data object PersonalCenterNav : NavKey
 

@@ -76,6 +76,14 @@ data class EpisodePage(
     val hasMore: Boolean
 )
 
+data class ChannelSummary(
+    val name: String,
+    val coverUrl: String? = null,
+    val podcastCount: Int = 0,
+    val episodeCount: Int = 0,
+    val totalPlays: Int = 0
+)
+
 data class ChannelData(
     val platformName: String,
     val podcastCount: Int,

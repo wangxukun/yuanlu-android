@@ -2,6 +2,7 @@ package com.wxkzd.yuanlu
 
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.ChannelData
+import com.wxkzd.yuanlu.domain.model.ChannelSummary
 import com.wxkzd.yuanlu.domain.model.Comment
 import com.wxkzd.yuanlu.domain.model.DictEntry
 import com.wxkzd.yuanlu.domain.model.Episode
@@ -62,10 +63,13 @@ open class FakeContentRepository : ContentRepository {
     override suspend fun getPodcastDetail(podcastid: String): Result<PodcastDetail> =
         Result.Success(PodcastDetail(Podcast(podcastid = podcastid, title = ""), false, emptyList()))
 
-    override suspend fun searchPodcasts(query: String): Result<List<Podcast>> =
+    override suspend fun searchPodcasts(query: String, limit: Int): Result<List<Podcast>> =
         Result.Success(emptyList())
 
     override suspend fun getTags(query: String?): Result<List<Tag>> =
+        Result.Success(emptyList())
+
+    override suspend fun getChannels(): Result<List<ChannelSummary>> =
         Result.Success(emptyList())
 
     override suspend fun getChannel(name: String): Result<ChannelData> =

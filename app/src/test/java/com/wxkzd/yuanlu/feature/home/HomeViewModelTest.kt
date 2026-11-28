@@ -437,10 +437,13 @@ private class FakeContentRepository(
     override suspend fun getPodcastDetail(podcastid: String): Result<PodcastDetail> =
         Result.Success(PodcastDetail(Podcast(podcastid = podcastid, title = ""), false, emptyList()))
 
-    override suspend fun searchPodcasts(query: String): Result<List<Podcast>> =
+    override suspend fun searchPodcasts(query: String, limit: Int): Result<List<Podcast>> =
         Result.Success(emptyList())
 
     override suspend fun getTags(query: String?): Result<List<Tag>> = Result.Success(emptyList())
+
+    override suspend fun getChannels(): Result<List<com.wxkzd.yuanlu.domain.model.ChannelSummary>> =
+        Result.Success(emptyList())
 
     override suspend fun getChannel(name: String): Result<ChannelData> =
         Result.Success(ChannelData(name, 0, emptyList(), emptyList()))
