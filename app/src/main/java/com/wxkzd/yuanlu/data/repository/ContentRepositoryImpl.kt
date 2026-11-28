@@ -551,6 +551,105 @@ class ContentRepositoryImpl internal constructor(
         }
     }
 
+    // ---------- 收藏句子与刷句复习（/api/sentences/*） ----------
+
+    override suspend fun getSentenceKeys(
+        episodeid: String
+    ): Result<com.wxkzd.yuanlu.domain.model.SentenceKeysResult> = callJsonError(
+        forbiddenFallback = "请先登录后查看句子收藏"
+    ) {
+        val response = api.sentenceKeys(episodeid)
+        val data = response.data
+        if (!response.success || data == null) {
+            throw IOException(response.message ?: "加载句子收藏状态失败")
+        }
+        data.toDomain()
+    }
+
+    override suspend fun toggleSentenceSave(
+        episodeid: String,
+        subtitleId: Int?,
+        startTime: Double,
+        endTime: Double,
+        enText: String,
+        zhText: String?
+    ): Result<com.wxkzd.yuanlu.domain.model.SentenceToggleResult> = callJsonError(
+        forbiddenFallback = "句子本免费容量已满，升级会员解锁无限收藏"
+    ) {
+        val response = api.toggleSentence(
+            com.wxkzd.yuanlu.data.remote.dto.ToggleSentenceRequestDto(
+                episodeid = episodeid,
+                subtitleId = subtitleId,
+                startTime = startTime,
+                endTime = endTime,
+                enText = enText,
+                zhText = zhText
+            )
+        )
+        val data = response.data
+        if (!response.success || data == null) {
+            throw IOException(response.message ?: "收藏操作失败")
+        }
+        data.toDomain()
+    }
+
+    override suspend fun getSavedSentences(): Result<List<com.wxkzd.yuanlu.domain.model.SavedSentence>> =
+        callJsonError(forbiddenFallback = "请先登录后查看句子本") {
+            val response = api.listSentences()
+            if (!response.success) {
+                throw IOException(response.message ?: "加载句子本失败")
+            }
+            response.data.map { it.toDomain() }
+        }
+
+    override suspend fun updateSentenceMeta(
+        id: Int,
+        tags: List<String>,
+        note: String?
+    ): Result<com.wxkzd.yuanlu.domain.model.SavedSentence> = callJsonError(
+        forbiddenFallback = "无权修改该句子"
+    ) {
+        val response = api.updateSentenceMeta(
+            com.wxkzd.yuanlu.data.remote.dto.UpdateSentenceMetaRequestDto(
+                id = id,
+                tags = tags,
+                note = note
+            )
+        )
+        val data = response.data
+        if (!response.success || data == null) {
+            throw IOException(response.message ?: "保存标签与笔记失败")
+        }
+        data.toDomain()
+    }
+
+    override suspend fun submitSentenceReview(
+        id: Int,
+        quality: Int
+    ): Result<com.wxkzd.yuanlu.domain.model.SentenceReviewOutcome> = callJsonError(
+        forbiddenFallback = "无权打卡该句子"
+    ) {
+        val response = api.submitSentenceReview(
+            com.wxkzd.yuanlu.data.remote.dto.SubmitSentenceReviewRequestDto(id = id, quality = quality)
+        )
+        val data = response.data
+        if (!response.success || data == null) {
+            throw IOException(response.message ?: "打卡失败，请重试")
+        }
+        data.toDomain(fallbackId = id)
+    }
+
+    override suspend fun deleteSentence(id: Int): Result<Unit> = callJsonError(
+        forbiddenFallback = "无权删除该句子"
+    ) {
+        val response = api.deleteSentence(
+            com.wxkzd.yuanlu.data.remote.dto.DeleteSentenceRequestDto(id = id)
+        )
+        if (!response.success) {
+            throw IOException(response.message ?: response.error ?: "删除句子失败")
+        }
+    }
+
     // ---------- 收藏 ----------
 
     override suspend fun getFavorites(): Result<FavoritesBundle> = call {

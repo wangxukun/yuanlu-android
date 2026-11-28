@@ -53,6 +53,8 @@ import com.wxkzd.yuanlu.feature.pronunciation.WeaknessPracticeRoute
 import com.wxkzd.yuanlu.feature.podcast.PodcastDetailRoute
 import com.wxkzd.yuanlu.feature.profile.PersonalCenterRoute
 import com.wxkzd.yuanlu.feature.profile.UserProfileViewModel
+import com.wxkzd.yuanlu.feature.sentence.SentenceDeckRoute
+import com.wxkzd.yuanlu.feature.sentence.SentenceShadowingRoute
 import com.wxkzd.yuanlu.feature.voice.SpeechEvalRoute
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularyReviewScreen
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularyViewModel
@@ -181,7 +183,16 @@ private fun AppNavHost(
                         onOpenFavorites = { open(FavoritesNav) },
                         onOpenListeningHistory = { open(ListeningHistoryNav) },
                         onOpenLearningPaths = { open(LearningPathsNav) },
-                        onOpenPronunciationNotebook = { open(PronunciationNotebookNav) }
+                        onOpenPronunciationNotebook = { open(PronunciationNotebookNav) },
+                        onOpenSentenceDeck = { open(SentenceDeckNav()) },
+                        onOpenSentenceShadowing = { sentenceId, subtitleId ->
+                            open(SentenceShadowingNav(sentenceId = sentenceId, subtitleId = subtitleId))
+                        },
+                        onOpenWeaknessPractice = { open(WeaknessPracticeNav) },
+                        onOpenSpeechLeaderboard = { open(SpeechLeaderboardNav) },
+                        onOpenSpeechEval = { episodeid, subtitleId ->
+                            open(SpeechEvalNav(episodeid, subtitleId))
+                        }
                     )
                 }
                 // 个人中心：复刻 Web /auth/personal-center（旅程数据/里程碑/账号与安全）
@@ -286,6 +297,24 @@ private fun AppNavHost(
                 // 发音达人榜：周期×维度双 Tab 排行 + 我的排名（复刻 Web /library/pronunciation/leaderboard）
                 entry<SpeechLeaderboardNav> {
                     SpeechLeaderboardRoute(
+                        onBack = { back() }
+                    )
+                }
+                // 刷句卡片流复习页（顺序/按标签/SRS 遗忘曲线 + 跨集原声回放）
+                entry<SentenceDeckNav> { key ->
+                    SentenceDeckRoute(
+                        focusSubtitleId = key.focusSubtitleId,
+                        onBack = { back() },
+                        onOpenShadowing = { sentenceId, subtitleId ->
+                            open(SentenceShadowingNav(sentenceId = sentenceId, subtitleId = subtitleId))
+                        }
+                    )
+                }
+                // 句子本影子跟读评测页（按收藏句逐句跟读，复刻小程序 pages/review/shadowing）
+                entry<SentenceShadowingNav> { key ->
+                    SentenceShadowingRoute(
+                        sentenceId = key.sentenceId,
+                        subtitleId = key.subtitleId,
                         onBack = { back() }
                     )
                 }

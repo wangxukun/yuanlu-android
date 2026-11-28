@@ -77,7 +77,6 @@ private val SuccessGreen = Color(0xFF2E8F6F)
  * 发音能力画像（五维雷达 + CEFR + 三统计）→ 统计面板（待复习句子/最弱音素/已攻克音素 + 达人榜入口）→
  * 复习计划已就绪横幅（开始闯关复习）→ 薄弱音素诊断雷达 → 待复习弱项句子列表（含非会员锁定卡）。
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PronunciationNotebookRoute(
     onBack: () -> Unit,
@@ -86,8 +85,6 @@ fun PronunciationNotebookRoute(
     onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit,
     viewModel: PronunciationNotebookViewModel = hiltViewModel()
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -114,6 +111,31 @@ fun PronunciationNotebookRoute(
             Spacer(modifier = Modifier.width(48.dp))
         }
 
+        PronunciationNotebookBody(
+            viewModel = viewModel,
+            onOpenPractice = onOpenPractice,
+            onOpenLeaderboard = onOpenLeaderboard,
+            onOpenSpeechEval = onOpenSpeechEval,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+/**
+ * 发音弱项本内容主体（独立路由与「复习」主 Tab 共同复用）。
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PronunciationNotebookBody(
+    viewModel: PronunciationNotebookViewModel,
+    onOpenPractice: () -> Unit,
+    onOpenLeaderboard: () -> Unit,
+    onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    Box(modifier = modifier.fillMaxSize()) {
         when {
             state.isLoading -> LoadingBox()
             state.loadError != null -> ErrorBox(message = state.loadError!!, onRetry = viewModel::retry)
@@ -135,6 +157,14 @@ fun PronunciationNotebookRoute(
                         ) {
                             Spacer(modifier = Modifier.height(4.dp))
                             SpeechProfileCard(notebook)
+                            DiagnosticReportCard(
+                                phonemeStats = notebook.phonemeStats,
+                                isPremium = notebook.isPremium,
+                                showTrend = state.showDiagnosticTrend,
+                                trendLoading = state.trendLoading,
+                                trend = state.diagnosticTrend,
+                                onToggleTrend = viewModel::toggleDiagnosticTrend
+                            )
                             StatsPanelHeader(
                                 notebook = notebook,
                                 onOpenLeaderboard = onOpenLeaderboard

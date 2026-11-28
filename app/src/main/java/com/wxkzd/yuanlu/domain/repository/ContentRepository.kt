@@ -145,6 +145,40 @@ interface ContentRepository {
     /** 切换生词状态（POST api/vocabulary/status）：mastered=true 标记已掌握，false 放回学习 */
     suspend fun updateVocabularyStatus(vocabularyid: Int, mastered: Boolean): Result<Unit>
 
+    // ---------- 收藏句子与刷句复习（/api/sentences/*） ----------
+
+    suspend fun getSentenceKeys(episodeid: String): Result<com.wxkzd.yuanlu.domain.model.SentenceKeysResult> =
+        Result.Error(600, "not implemented")
+
+    suspend fun toggleSentenceSave(
+        episodeid: String,
+        subtitleId: Int?,
+        startTime: Double,
+        endTime: Double,
+        enText: String,
+        zhText: String?
+    ): Result<com.wxkzd.yuanlu.domain.model.SentenceToggleResult> =
+        Result.Error(600, "not implemented")
+
+    suspend fun getSavedSentences(): Result<List<com.wxkzd.yuanlu.domain.model.SavedSentence>> =
+        Result.Error(600, "not implemented")
+
+    suspend fun updateSentenceMeta(
+        id: Int,
+        tags: List<String>,
+        note: String?
+    ): Result<com.wxkzd.yuanlu.domain.model.SavedSentence> =
+        Result.Error(600, "not implemented")
+
+    suspend fun submitSentenceReview(
+        id: Int,
+        quality: Int
+    ): Result<com.wxkzd.yuanlu.domain.model.SentenceReviewOutcome> =
+        Result.Error(600, "not implemented")
+
+    suspend fun deleteSentence(id: Int): Result<Unit> =
+        Result.Error(600, "not implemented")
+
     // ---------- 播放进度上报 ----------
 
     /**

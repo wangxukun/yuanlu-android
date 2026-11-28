@@ -9,6 +9,20 @@ import com.wxkzd.yuanlu.domain.model.SpeechNotebook
 import com.wxkzd.yuanlu.domain.model.SpeechPracticeData
 import com.wxkzd.yuanlu.domain.model.WeakSentenceRecord
 
+/** GET api/speech/quota 响应摘要（封顶展示由 UI/VM 控制） */
+data class SpeechQuotaInfo(
+    val used: Int = 0,
+    val limit: Int = 5,
+    val exhausted: Boolean = false
+)
+
+/** GET api/speech/diagnostic 月度进步趋势点（PRO 专属） */
+data class DiagnosticTrendPoint(
+    val month: String,
+    val avgScore: Int,
+    val count: Int = 0
+)
+
 /** 语音评测（对齐 Web /api/speech 路由族） */
 interface SpeechRepository {
 
@@ -25,6 +39,27 @@ interface SpeechRepository {
         targetText: String,
         wavBytes: ByteArray
     ): Result<SpeechEvalResult>
+
+    /** 带场景参数的评测提交（review 用于句子影子跟读与弱项闯关；默认回退 evaluate） */
+    suspend fun evaluateWithScenario(
+        episodeId: String,
+        subtitleId: Int?,
+        targetText: String,
+        wavBytes: ByteArray,
+        scenario: String? = null
+    ): Result<SpeechEvalResult> = evaluate(episodeId, subtitleId ?: 0, targetText, wavBytes)
+
+    /** GET api/speech/quota?scenario=review：返回是否耗尽（默认不锁） */
+    suspend fun isSpeechQuotaExhausted(scenario: String = "review"): Result<Boolean> =
+        Result.Success(false)
+
+    /** GET api/speech/quota?scenario=review：返回今日已用/上限/耗尽态（句子本配额卡用） */
+    suspend fun getSpeechQuota(scenario: String = "review"): Result<SpeechQuotaInfo> =
+        Result.Success(SpeechQuotaInfo())
+
+    /** GET api/speech/diagnostic：PRO 近 6 个月进步曲线（非会员 403） */
+    suspend fun getDiagnosticTrend(): Result<List<DiagnosticTrendPoint>> =
+        Result.Success(emptyList())
 
     /**
      * GET api/speech/detail?id=：历史评测的深度明细（OSS 上的有道 ISE JSON，

@@ -3,14 +3,19 @@ package com.wxkzd.yuanlu.feature.vocabulary
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.auth.AuthSessionEvent
+import com.wxkzd.yuanlu.core.auth.Permissions
 import com.wxkzd.yuanlu.core.auth.TokenSource
 import com.wxkzd.yuanlu.core.auth.toAuthSessionEvents
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.VocabularyItem
+import com.wxkzd.yuanlu.domain.repository.AuthRepository
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
+import com.wxkzd.yuanlu.feature.sentence.SentenceCore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Calendar
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +39,8 @@ data class VocabularyUiState(
     /** 下拉刷新中（静默重载，保留现有内容，仅顶部转圈） */
     val isRefreshing: Boolean = false,
     val error: String? = null,
+    /** 会员/管理员隐藏配额卡（对齐小程序 wx:if="{{!isPremium}}"） */
+    val isMember: Boolean = false,
     val vocabulary: List<VocabularyItem> = emptyList(),
     val filterStatus: VocabStatusTab = VocabStatusTab.LEARNING,
     val searchQuery: String = "",
@@ -57,19 +64,65 @@ data class VocabularyUiState(
         get() = vocabulary.count { isDue(it.nextReviewAt) && it.status != "MASTERED" }
     val masteredCount: Int get() = vocabulary.count { it.status == "MASTERED" }
 
+    /** 今日新增生词数（本地 0 点起按 addedDate 计数，对齐小程序 vocab-core.todayAddedCount） */
+    val todayAddedCount: Int
+        get() {
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val startOfDayMs = cal.timeInMillis
+            return vocabulary.count { item ->
+                val raw = item.addedDate ?: return@count false
+                val ts = SentenceCore.parseIsoMillis(raw) ?: return@count false
+                ts >= startOfDayMs
+            }
+        }
+
+    val quotaPrimaryText: String
+        get() = if (total < FREE_VOCABULARY_LIMIT) {
+            "$total/$FREE_VOCABULARY_LIMIT · 还能收藏${FREE_VOCABULARY_LIMIT - total}个"
+        } else {
+            "$total/$FREE_VOCABULARY_LIMIT · 已满 (删除腾位或升级无限)"
+        }
+
+    val quotaDailyText: String
+        get() {
+            val today = todayAddedCount
+            return if (today >= FREE_VOCABULARY_DAILY_LIMIT) {
+                "$FREE_VOCABULARY_DAILY_LIMIT/$FREE_VOCABULARY_DAILY_LIMIT · 已用完 (升级无限)"
+            } else {
+                "$today/$FREE_VOCABULARY_DAILY_LIMIT · 剩${FREE_VOCABULARY_DAILY_LIMIT - today}次"
+            }
+        }
+
     /** 当前过滤 + 排序后的列表（对齐 Web filteredList） */
     val filteredList: List<VocabularyItem>
         get() = filterAndSortVocabulary(vocabulary, filterStatus, searchQuery, sortMethod)
 
     /** 当前复习卡（队列取尽为 null） */
     val currentCard: VocabularyItem? get() = reviewQueue.getOrNull(currentIndex)
+
+    companion object {
+        const val FREE_VOCABULARY_LIMIT = 50
+        const val FREE_VOCABULARY_DAILY_LIMIT = 5
+    }
 }
 
 @HiltViewModel
 class VocabularyViewModel @Inject constructor(
     private val contentRepository: ContentRepository,
-    tokenSource: TokenSource
+    tokenSource: TokenSource,
+    private val authRepository: AuthRepository?
 ) : ViewModel() {
+
+    /** 兼容 JVM 单测既有构造 */
+    internal constructor(
+        contentRepository: ContentRepository,
+        tokenSource: TokenSource
+    ) : this(contentRepository, tokenSource, null)
 
     private val _uiState = MutableStateFlow(VocabularyUiState())
     val uiState: StateFlow<VocabularyUiState> = _uiState.asStateFlow()
@@ -112,15 +165,36 @@ class VocabularyViewModel @Inject constructor(
             else it.copy(isLoading = true, error = null)
         }
         loadJob = viewModelScope.launch {
-            when (val result = contentRepository.getAllVocabulary()) {
+            val vocabDeferred = async { contentRepository.getAllVocabulary() }
+            val subDeferred = authRepository?.let { repo -> async { repo.getSubscriptionStatus() } }
+
+            val subRes = subDeferred?.await()
+            val memberOverride = if (subRes is Result.Success) Permissions.isMember(subRes.data.role) else null
+
+            when (val result = vocabDeferred.await()) {
                 is Result.Success -> _uiState.update {
-                    it.copy(isLoading = false, isRefreshing = false, vocabulary = result.data)
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        isMember = memberOverride ?: it.isMember,
+                        vocabulary = result.data
+                    )
                 }
                 is Result.Error -> _uiState.update {
-                    it.copy(isLoading = false, isRefreshing = false, error = result.message)
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        isMember = memberOverride ?: it.isMember,
+                        error = result.message
+                    )
                 }
                 Result.NetworkError -> _uiState.update {
-                    it.copy(isLoading = false, isRefreshing = false, error = "网络连接失败")
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        isMember = memberOverride ?: it.isMember,
+                        error = "网络连接失败"
+                    )
                 }
             }
         }

@@ -12,12 +12,14 @@ import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.core.recorder.WavRecorder
 import com.wxkzd.yuanlu.domain.model.EvalPhase
 import com.wxkzd.yuanlu.domain.model.PracticeSettings
+import com.wxkzd.yuanlu.domain.model.SavedSentence
 import com.wxkzd.yuanlu.domain.model.SpeechEvalResult
 import com.wxkzd.yuanlu.domain.model.SpeechPracticeRecord
 import com.wxkzd.yuanlu.domain.model.Subtitle
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
 import com.wxkzd.yuanlu.domain.repository.SpeechRepository
 import com.wxkzd.yuanlu.feature.pronunciation.PronunciationUtils
+import com.wxkzd.yuanlu.feature.sentence.SentenceCenter
 import com.wxkzd.yuanlu.feature.vocabulary.WordLookupController
 import com.wxkzd.yuanlu.feature.vocabulary.WordSheetState
 import com.wxkzd.yuanlu.theme.ThemeMode
@@ -63,9 +65,16 @@ data class SpeechEvalUiState(
     /** 盲读模式是否揭示原文：换句复位、新一轮评测结果产出后自动揭示（Web blindRevealed 同口径） */
     val blindRevealed: Boolean = false,
     /** 剧集标题（查词弹层底栏"来源"展示；加载时顺带拉取，失败静默） */
-    val episodeTitle: String? = null
+    val episodeTitle: String? = null,
+    /** 本集已收藏字幕 ID 集合（由共享 SentenceCenter 驱动，与精听页/句子本实时一致） */
+    val savedSubtitleIds: Set<Int> = emptySet(),
+    val pendingBookmarkIds: Set<Int> = emptySet(),
+    val editingSentence: SavedSentence? = null,
+    val isSavingSentenceMeta: Boolean = false
 ) {
     val current: Subtitle? get() = subtitles.getOrNull(index)
+    val isCurrentBookmarked: Boolean get() = current?.id?.let { it in savedSubtitleIds } == true
+    val isCurrentBookmarkBusy: Boolean get() = current?.id?.let { it in pendingBookmarkIds } == true
     val effectiveThreshold: Int get() = settings.effectivePassThreshold
 
     /** 过滤集内已练句数（按匹配口径去重，Web practicedInFilter 同口径） */
@@ -96,6 +105,7 @@ class SpeechEvalViewModel @Inject constructor(
     private val practiceSettingsStore: PracticeSettingsStore,
     private val appSettingsStore: SettingsStore,
     private val tokenStore: TokenStore,
+    private val sentenceCenter: SentenceCenter,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -136,6 +146,24 @@ class SpeechEvalViewModel @Inject constructor(
     private var advanceJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            sentenceCenter.savedSubtitleIdsByEpisode.collect { map ->
+                val epId = episodeId.takeIf { it.isNotBlank() } ?: return@collect
+                _uiState.update { it.copy(savedSubtitleIds = map[epId] ?: emptySet()) }
+            }
+        }
+        viewModelScope.launch {
+            sentenceCenter.pendingKeys.collect { keys ->
+                val epId = episodeId.takeIf { it.isNotBlank() } ?: return@collect
+                val ids = keys.filter { it.episodeid == epId }.map { it.subtitleId }.toSet()
+                _uiState.update { it.copy(pendingBookmarkIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            sentenceCenter.messages.collect { msg ->
+                if (episodeId.isNotBlank()) _toast.value = msg
+            }
+        }
         practiceSettingsStore.settingsFlow
             .onEach { settings ->
                 _uiState.update { state ->
@@ -176,7 +204,18 @@ class SpeechEvalViewModel @Inject constructor(
         if (this.episodeId == episodeId && _uiState.value.subtitles.isNotEmpty()) return
         this.episodeId = episodeId
         resultCache.clear()
-        _uiState.update { SpeechEvalUiState(settings = it.settings, themeMode = it.themeMode) }
+        _uiState.update {
+            SpeechEvalUiState(
+                settings = it.settings,
+                themeMode = it.themeMode,
+                savedSubtitleIds = sentenceCenter.savedSubtitleIdsByEpisode.value[episodeId] ?: emptySet()
+            )
+        }
+        viewModelScope.launch {
+            if (!tokenStore.getToken().isNullOrBlank()) {
+                sentenceCenter.loadEpisodeKeys(episodeId)
+            }
+        }
         // 剧集标题仅供查词弹层底栏"来源"展示，静默失败不影响练习
         viewModelScope.launch {
             when (val r = contentRepository.getEpisode(episodeId)) {
@@ -226,6 +265,62 @@ class SpeechEvalViewModel @Inject constructor(
 
     /** 重试加载：保持当前练习句（而非重置回首句） */
     fun retry() { load(episodeId, _uiState.value.current?.id) }
+
+    // ---------- 句子收藏与标签/笔记（与精听页、句子本共享 SentenceCenter） ----------
+
+    fun toggleCurrentSentenceBookmark() {
+        val epId = episodeId.takeIf { it.isNotBlank() } ?: return
+        val sub = _uiState.value.current ?: return
+        viewModelScope.launch {
+            if (tokenStore.getToken().isNullOrBlank()) {
+                _toast.value = "请先登录后收藏句子"
+                return@launch
+            }
+            sentenceCenter.toggleSave(
+                episodeid = epId,
+                subtitleId = sub.id,
+                startTime = sub.start,
+                endTime = sub.end,
+                enText = sub.textEn,
+                zhText = sub.textCn
+            )
+        }
+    }
+
+    fun openCurrentSentenceEditor() {
+        val epId = episodeId.takeIf { it.isNotBlank() } ?: return
+        val sub = _uiState.value.current ?: return
+        val existing = sentenceCenter.findSentence(epId, sub.id)
+        if (existing != null) {
+            _uiState.update { it.copy(editingSentence = existing) }
+            return
+        }
+        viewModelScope.launch {
+            sentenceCenter.refreshList()
+            val refreshed = sentenceCenter.findSentence(epId, sub.id)
+            if (refreshed != null) {
+                _uiState.update { it.copy(editingSentence = refreshed) }
+            } else {
+                _toast.value = "请先收藏该句后再编辑标签与笔记"
+            }
+        }
+    }
+
+    fun saveSentenceMeta(tags: List<String>, note: String?) {
+        val target = _uiState.value.editingSentence ?: return
+        if (_uiState.value.isSavingSentenceMeta) return
+        _uiState.update { it.copy(isSavingSentenceMeta = true) }
+        viewModelScope.launch {
+            when (sentenceCenter.updateMeta(target.id, tags, note)) {
+                is Result.Success -> _uiState.update { it.copy(editingSentence = null, isSavingSentenceMeta = false) }
+                else -> _uiState.update { it.copy(isSavingSentenceMeta = false) }
+            }
+        }
+    }
+
+    fun dismissSentenceEditor() {
+        _uiState.update { it.copy(editingSentence = null, isSavingSentenceMeta = false) }
+    }
 
     /** 目标句被过滤条件排除时的兜底：完整列表中目标之后（startSeconds ≥ 目标）最近的可见句，末句封底 */
     private fun nearestVisibleIndexAfter(filtered: List<Subtitle>, all: List<Subtitle>, subtitleId: Int): Int {

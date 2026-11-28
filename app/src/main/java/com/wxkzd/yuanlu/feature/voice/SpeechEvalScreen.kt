@@ -25,6 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +54,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wxkzd.yuanlu.domain.model.EvalPhase
+import com.wxkzd.yuanlu.feature.sentence.SentenceTagDrawer
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularySheet
 import com.wxkzd.yuanlu.ui.components.ErrorBox
 
@@ -127,6 +131,30 @@ fun SpeechEvalRoute(
                 modifier = Modifier.weight(1f),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
+            if (state.current != null) {
+                IconButton(
+                    onClick = viewModel::toggleCurrentSentenceBookmark,
+                    enabled = !state.isCurrentBookmarkBusy
+                ) {
+                    Icon(
+                        imageVector = if (state.isCurrentBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        contentDescription = if (state.isCurrentBookmarked) "取消收藏句子" else "收藏句子",
+                        tint = if (state.isCurrentBookmarked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                if (state.isCurrentBookmarked) {
+                    IconButton(onClick = viewModel::openCurrentSentenceEditor) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "编辑句子标签与笔记",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
             IconButton(onClick = { showSettings = true }) {
                 Icon(
                     imageVector = Icons.Filled.Settings,
@@ -263,6 +291,16 @@ fun SpeechEvalRoute(
             episodeTitle = state.episodeTitle,
             onSave = viewModel::saveCurrentWord,
             onClose = viewModel::closeWordSheet
+        )
+    }
+
+    // ---- 句子标签与笔记编辑抽屉（与精听页、句子本共用） ----
+    state.editingSentence?.let { sentence ->
+        SentenceTagDrawer(
+            sentence = sentence,
+            isSaving = state.isSavingSentenceMeta,
+            onSave = viewModel::saveSentenceMeta,
+            onDismiss = viewModel::dismissSentenceEditor
         )
     }
 }

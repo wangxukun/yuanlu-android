@@ -14,8 +14,10 @@ import java.io.File
 import com.wxkzd.yuanlu.core.media.PlayerState
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.Episode
+import com.wxkzd.yuanlu.domain.model.SavedSentence
 import com.wxkzd.yuanlu.domain.model.Subtitle
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
+import com.wxkzd.yuanlu.feature.sentence.SentenceCenter
 import com.wxkzd.yuanlu.feature.vocabulary.WordLookupController
 import com.wxkzd.yuanlu.feature.vocabulary.WordSheetState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -58,7 +60,16 @@ data class IntensiveUiState(
     /** 本轮听写已完成（末句拼写正确后置位，触发结算弹层并停止循环） */
     val dictationFinished: Boolean = false,
     /** 精读 / 听写模式（听写：0.8 倍速 + 当前句自动循环 + 拼写校验） */
-    val transcriptMode: TranscriptMode = TranscriptMode.READ
+    val transcriptMode: TranscriptMode = TranscriptMode.READ,
+    /** 本集已收藏字幕 ID 集合（由全局 SentenceCenter 驱动，与语音评测/句子本实时同步） */
+    val savedSubtitleIds: Set<Int> = emptySet(),
+    /** 在途书签切换的字幕 ID */
+    val pendingBookmarkIds: Set<Int> = emptySet(),
+    /** 刚收藏后待快速补充标签/笔记的句子 */
+    val quickTagBannerSentence: SavedSentence? = null,
+    /** 正在编辑标签/笔记的句子（非空弹出 SentenceTagDrawer） */
+    val editingSentence: SavedSentence? = null,
+    val isSavingSentenceMeta: Boolean = false
 )
 
 /**
@@ -76,7 +87,8 @@ class IntensiveListeningViewModel @Inject constructor(
     private val contentRepository: ContentRepository,
     private val tokenStore: TokenStore,
     private val localProgressStore: LocalProgressStore,
-    private val downloadManager: EpisodeDownloadManager
+    private val downloadManager: EpisodeDownloadManager,
+    private val sentenceCenter: SentenceCenter
 ) : ViewModel() {
 
     val playerState: StateFlow<PlayerState> = playerController.playerState
@@ -116,6 +128,26 @@ class IntensiveListeningViewModel @Inject constructor(
     val wordSheet: StateFlow<WordSheetState?> get() = wordLookup.wordSheet
 
     init {
+        // 订阅全局句子收藏中心：与语音评测页、句子本共享同一状态源
+        viewModelScope.launch {
+            sentenceCenter.savedSubtitleIdsByEpisode.collect { map ->
+                val epId = loadedEpisodeId ?: return@collect
+                _uiState.update { it.copy(savedSubtitleIds = map[epId] ?: emptySet()) }
+            }
+        }
+        viewModelScope.launch {
+            sentenceCenter.pendingKeys.collect { keys ->
+                val epId = loadedEpisodeId ?: return@collect
+                val ids = keys.filter { it.episodeid == epId }.map { it.subtitleId }.toSet()
+                _uiState.update { it.copy(pendingBookmarkIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            sentenceCenter.messages.collect { msg ->
+                if (loadedEpisodeId != null) _toast.value = msg
+            }
+        }
+
         // 队列切集联动（全屏播放器上一集/下一集/播放列表/锁屏控制/自动连播）：
         // 当前在播剧集变化时同步重载本页剧集与字幕，保证封面、字幕与上报一起切换。
         viewModelScope.launch {
@@ -192,7 +224,13 @@ class IntensiveListeningViewModel @Inject constructor(
                 else -> Unit
             }
             _uiState.update { s ->
-                val next = s.copy(isLoading = false, episode = episode, audioUrl = audioUrl, subtitles = subtitles)
+                val next = s.copy(
+                    isLoading = false,
+                    episode = episode,
+                    audioUrl = audioUrl,
+                    subtitles = subtitles,
+                    savedSubtitleIds = sentenceCenter.savedSubtitleIdsByEpisode.value[episodeid] ?: emptySet()
+                )
                 // 边界：用户先切到听写 Tab、字幕异步到达时补初始化当前句，避免无循环目标
                 if (next.transcriptMode == TranscriptMode.DICTATE && next.dictationIndex == null) {
                     next.copy(dictationIndex = nearestIndexFor(subtitles, playerState.value.currentPosition))
@@ -200,8 +238,68 @@ class IntensiveListeningViewModel @Inject constructor(
                     next
                 }
             }
+            if (!tokenStore.getToken().isNullOrBlank()) {
+                launch { sentenceCenter.loadEpisodeKeys(episodeid) }
+            }
             ensurePlayback(playbackPositionMs)
         }
+    }
+
+    // ---------- 句子收藏与标签/笔记（接入共享 SentenceCenter） ----------
+
+    fun toggleSentenceBookmark(subtitle: Subtitle) {
+        val epId = loadedEpisodeId ?: return
+        viewModelScope.launch {
+            if (tokenStore.getToken().isNullOrBlank()) {
+                _toast.value = "请先登录后收藏句子"
+                return@launch
+            }
+            val wasSaved = sentenceCenter.isSaved(epId, subtitle.id)
+            val res = sentenceCenter.toggleSave(
+                episodeid = epId,
+                subtitleId = subtitle.id,
+                startTime = subtitle.start,
+                endTime = subtitle.end,
+                enText = subtitle.textEn,
+                zhText = subtitle.textCn
+            )
+            if (res is Result.Success && res.data && !wasSaved) {
+                sentenceCenter.lastSavedSentence.value?.let { saved ->
+                    if (saved.episodeid == epId && saved.subtitleId == subtitle.id) {
+                        _uiState.update { it.copy(quickTagBannerSentence = saved) }
+                    }
+                }
+            } else if (res is Result.Success && !res.data) {
+                _uiState.update { s ->
+                    if (s.quickTagBannerSentence?.subtitleId == subtitle.id) s.copy(quickTagBannerSentence = null) else s
+                }
+            }
+        }
+    }
+
+    fun openQuickTagEditor() {
+        val target = _uiState.value.quickTagBannerSentence ?: return
+        _uiState.update { it.copy(editingSentence = target, quickTagBannerSentence = null) }
+    }
+
+    fun dismissQuickTagBanner() {
+        _uiState.update { it.copy(quickTagBannerSentence = null) }
+    }
+
+    fun saveSentenceMeta(tags: List<String>, note: String?) {
+        val target = _uiState.value.editingSentence ?: return
+        if (_uiState.value.isSavingSentenceMeta) return
+        _uiState.update { it.copy(isSavingSentenceMeta = true) }
+        viewModelScope.launch {
+            when (sentenceCenter.updateMeta(target.id, tags, note)) {
+                is Result.Success -> _uiState.update { it.copy(editingSentence = null, isSavingSentenceMeta = false) }
+                else -> _uiState.update { it.copy(isSavingSentenceMeta = false) }
+            }
+        }
+    }
+
+    fun dismissSentenceEditor() {
+        _uiState.update { it.copy(editingSentence = null, isSavingSentenceMeta = false) }
     }
 
     private var loadedEpisodeId: String? = null

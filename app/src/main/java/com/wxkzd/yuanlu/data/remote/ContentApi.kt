@@ -191,6 +191,38 @@ interface ContentApi {
     @POST("api/vocabulary/status")
     suspend fun updateVocabularyStatus(@Body body: VocabularyStatusRequestDto): VocabularyStatusResponseDto
 
+    // ---------- 收藏句子与刷句复习（对齐 /api/sentences/*） ----------
+
+    @GET("api/sentences/keys")
+    suspend fun sentenceKeys(@Query("episodeid") episodeid: String): com.wxkzd.yuanlu.data.remote.dto.SentenceKeysResponseDto
+
+    @POST("api/sentences/toggle")
+    suspend fun toggleSentence(
+        @Body body: com.wxkzd.yuanlu.data.remote.dto.ToggleSentenceRequestDto
+    ): com.wxkzd.yuanlu.data.remote.dto.ToggleSentenceResponseDto
+
+    @GET("api/sentences/list")
+    suspend fun listSentences(
+        @Query("episodeid") episodeid: String? = null,
+        @Query("tag") tag: String? = null,
+        @Query("q") q: String? = null
+    ): com.wxkzd.yuanlu.data.remote.dto.SentenceListResponseDto
+
+    @POST("api/sentences/meta")
+    suspend fun updateSentenceMeta(
+        @Body body: com.wxkzd.yuanlu.data.remote.dto.UpdateSentenceMetaRequestDto
+    ): com.wxkzd.yuanlu.data.remote.dto.UpdateSentenceMetaResponseDto
+
+    @POST("api/sentences/review")
+    suspend fun submitSentenceReview(
+        @Body body: com.wxkzd.yuanlu.data.remote.dto.SubmitSentenceReviewRequestDto
+    ): com.wxkzd.yuanlu.data.remote.dto.SentenceReviewResponseDto
+
+    @POST("api/sentences/delete")
+    suspend fun deleteSentence(
+        @Body body: com.wxkzd.yuanlu.data.remote.dto.DeleteSentenceRequestDto
+    ): com.wxkzd.yuanlu.data.remote.dto.SentenceSimpleResponseDto
+
     // ---------- 播放进度上报 ----------
 
     /** 信封 { success, message, data: listening_history 行 }；data 仅作确认用 */

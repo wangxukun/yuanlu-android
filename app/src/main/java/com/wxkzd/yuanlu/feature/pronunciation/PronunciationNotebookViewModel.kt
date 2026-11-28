@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.SpeechNotebook
+import com.wxkzd.yuanlu.domain.repository.DiagnosticTrendPoint
 import com.wxkzd.yuanlu.domain.repository.SpeechRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +18,11 @@ data class PronunciationNotebookUiState(
     val isLoading: Boolean = true,
     val loadError: String? = null,
     val isRefreshing: Boolean = false,
-    val notebook: SpeechNotebook? = null
+    val notebook: SpeechNotebook? = null,
+    val showDiagnosticTrend: Boolean = false,
+    val trendLoading: Boolean = false,
+    val trendLoaded: Boolean = false,
+    val diagnosticTrend: List<DiagnosticTrendPoint> = emptyList()
 )
 
 /**
@@ -66,5 +71,25 @@ class PronunciationNotebookViewModel @Inject constructor(
     fun onReenter() {
         val state = _uiState.value
         if (state.notebook != null || state.loadError != null) load()
+    }
+
+    /** PRO 专属：展开/收起「近 6 个月进步曲线」（首次展开懒加载 GET /api/speech/diagnostic） */
+    fun toggleDiagnosticTrend() {
+        val state = _uiState.value
+        if (state.notebook?.isPremium != true) return
+        val nextShow = !state.showDiagnosticTrend
+        _uiState.update { it.copy(showDiagnosticTrend = nextShow) }
+        if (!nextShow || state.trendLoaded || state.trendLoading) return
+        _uiState.update { it.copy(trendLoading = true) }
+        viewModelScope.launch {
+            when (val r = speechRepository.getDiagnosticTrend()) {
+                is Result.Success -> _uiState.update {
+                    it.copy(trendLoading = false, trendLoaded = true, diagnosticTrend = r.data)
+                }
+                else -> _uiState.update {
+                    it.copy(trendLoading = false, trendLoaded = true, diagnosticTrend = emptyList())
+                }
+            }
+        }
     }
 }

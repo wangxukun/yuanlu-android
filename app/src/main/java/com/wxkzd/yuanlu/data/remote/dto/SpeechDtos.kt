@@ -119,7 +119,26 @@ data class EvaluateRequestDto(
     val targetText: String,
     /** WAV 裸字节 base64（无 data: 前缀，端内已转好） */
     val audioBase64: String,
-    val rate: Int = 16000
+    val rate: Int = 16000,
+    /** 评测场景：learn（默认学习）/ review（复习跟读/弱项闯关） */
+    val scenario: String? = null
+)
+
+@Serializable
+data class SpeechQuotaDataDto(
+    val scenario: String = "review",
+    val used: Int = 0,
+    val limit: Int = 5,
+    val remaining: Int? = null,
+    val exhausted: Boolean = false,
+    val isPremium: Boolean = false
+)
+
+@Serializable
+data class SpeechQuotaResponseDto(
+    val success: Boolean = false,
+    val data: SpeechQuotaDataDto? = null,
+    val error: String? = null
 )
 
 @Serializable
@@ -360,3 +379,24 @@ data class MyRankDto(
 ) {
     fun toDomain() = com.wxkzd.yuanlu.domain.model.MyLeaderboardRank(rank, evalCount, avgScore)
 }
+
+// ---------- GET api/speech/diagnostic（PRO 6 个月进步曲线） ----------
+
+@Serializable
+data class DiagnosticTrendItemDto(
+    val month: String = "",
+    val avgScore: Double = 0.0,
+    val count: Int = 0
+)
+
+@Serializable
+data class DiagnosticDataDto(
+    val trend: List<DiagnosticTrendItemDto> = emptyList()
+)
+
+@Serializable
+data class DiagnosticResponseDto(
+    val success: Boolean = true,
+    val data: DiagnosticDataDto? = null,
+    val error: String? = null
+)

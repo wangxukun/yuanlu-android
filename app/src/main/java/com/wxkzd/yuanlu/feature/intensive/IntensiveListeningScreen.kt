@@ -39,6 +39,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -105,6 +107,7 @@ import com.wxkzd.yuanlu.feature.player.Primary50
 import com.wxkzd.yuanlu.feature.player.Primary600
 import com.wxkzd.yuanlu.feature.player.Primary900
 import com.wxkzd.yuanlu.feature.player.isDarkAppearance
+import com.wxkzd.yuanlu.feature.sentence.SentenceTagDrawer
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularySheet
 import com.wxkzd.yuanlu.ui.components.EmptyBox
 import com.wxkzd.yuanlu.ui.components.ErrorBox
@@ -217,6 +220,32 @@ fun IntensiveListeningScreen(
                     )
                 }
 
+                // ---- 收藏成功快捷打标签/笔记浮条 ----
+                uiState.quickTagBannerSentence?.let {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "已收藏该句，要补充标签或笔记吗？",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = viewModel::openQuickTagEditor) {
+                            Text("添加标签/笔记", fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = viewModel::dismissQuickTagBanner, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "关闭提示", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
                 // ---- 字幕列表 + 右下角浮动按钮 ----
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (uiState.subtitles.isEmpty()) {
@@ -232,8 +261,11 @@ fun IntensiveListeningScreen(
                             dictationIndex = uiState.dictationIndex,
                             transcriptMode = uiState.transcriptMode,
                             seekEnabled = !uiState.audioUrl.isNullOrBlank(),
+                            savedSubtitleIds = uiState.savedSubtitleIds,
+                            pendingBookmarkIds = uiState.pendingBookmarkIds,
                             onSubtitleClick = viewModel::seekToSubtitle,
                             onToggleSentenceLoop = viewModel::toggleSentenceLoop,
+                            onToggleSentenceBookmark = viewModel::toggleSentenceBookmark,
                             onWordClick = viewModel::onWordClick,
                             onDictationSuccess = viewModel::onDictationSuccess
                         )
@@ -293,6 +325,16 @@ fun IntensiveListeningScreen(
             episodeTitle = uiState.episode?.title,
             onSave = viewModel::saveCurrentWord,
             onClose = viewModel::closeWordSheet
+        )
+    }
+
+    // ---- 句子标签与学习笔记抽屉（收藏后快捷补充，与句子本/评测共用） ----
+    uiState.editingSentence?.let { sentence ->
+        SentenceTagDrawer(
+            sentence = sentence,
+            isSaving = uiState.isSavingSentenceMeta,
+            onSave = viewModel::saveSentenceMeta,
+            onDismiss = viewModel::dismissSentenceEditor
         )
     }
 
@@ -390,8 +432,11 @@ private fun SubtitleList(
     dictationIndex: Int?,
     transcriptMode: TranscriptMode,
     seekEnabled: Boolean,
+    savedSubtitleIds: Set<Int>,
+    pendingBookmarkIds: Set<Int>,
     onSubtitleClick: (Subtitle) -> Unit,
     onToggleSentenceLoop: (Int) -> Unit,
+    onToggleSentenceBookmark: (Subtitle) -> Unit,
     onWordClick: (word: String, contextEn: String, contextCn: String, timestampSec: Double) -> Unit,
     onDictationSuccess: (Int) -> Unit
 ) {
@@ -469,9 +514,12 @@ private fun SubtitleList(
                     positionSec = positionSec,
                     showTranslation = showTranslation,
                     isLooping = loopingIndex == index,
+                    isBookmarked = subtitle.id in savedSubtitleIds,
+                    isBookmarkBusy = subtitle.id in pendingBookmarkIds,
                     seekEnabled = seekEnabled,
                     onClick = { onSubtitleClick(subtitle) },
                     onToggleLoop = { onToggleSentenceLoop(index) },
+                    onToggleBookmark = { onToggleSentenceBookmark(subtitle) },
                     onWordClick = { word, startSec ->
                         onWordClick(word, subtitle.textEn, subtitle.textCn ?: "", startSec)
                     }
@@ -497,9 +545,12 @@ private fun SubtitleRow(
     positionSec: Double,
     showTranslation: Boolean,
     isLooping: Boolean,
+    isBookmarked: Boolean,
+    isBookmarkBusy: Boolean,
     seekEnabled: Boolean,
     onClick: () -> Unit,
     onToggleLoop: () -> Unit,
+    onToggleBookmark: () -> Unit,
     onWordClick: (word: String, startSec: Double) -> Unit
 ) {
     val isDark = isDarkAppearance()
@@ -609,23 +660,47 @@ private fun SubtitleRow(
             }
         }
 
-        // 单句循环按钮：句卡片右下角
-        if (isActive || isLooping) {
-            Box(
+        // 句卡片右下角操作（书签收藏 + 单句循环）
+        if (isActive || isLooping || isBookmarked) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 4.dp, bottom = 2.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .clickable(onClickLabel = if (isLooping) "取消单句循环" else "单句循环") { onToggleLoop() },
-                contentAlignment = Alignment.Center
+                    .padding(end = 4.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (isLooping) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                    contentDescription = null,
-                    tint = loopTint,
-                    modifier = Modifier.size(15.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            enabled = !isBookmarkBusy,
+                            onClickLabel = if (isBookmarked) "取消收藏句子" else "收藏句子"
+                        ) { onToggleBookmark() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        contentDescription = if (isBookmarked) "取消收藏句子" else "收藏句子",
+                        tint = if (isBookmarked) (if (isDark) Primary400 else Primary600) else (if (isDark) Ink500 else Ink400),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                if (isActive || isLooping) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable(onClickLabel = if (isLooping) "取消单句循环" else "单句循环") { onToggleLoop() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isLooping) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                            contentDescription = null,
+                            tint = loopTint,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
             }
         }
     }

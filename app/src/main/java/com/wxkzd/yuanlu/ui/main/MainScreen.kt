@@ -4,10 +4,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -26,7 +26,7 @@ import com.wxkzd.yuanlu.feature.home.HomeViewModel
 import com.wxkzd.yuanlu.feature.profile.ProfileScreen
 import com.wxkzd.yuanlu.feature.profile.ProfileViewModel
 import com.wxkzd.yuanlu.feature.profile.UserProfileViewModel
-import com.wxkzd.yuanlu.feature.vocabulary.VocabularyScreen
+import com.wxkzd.yuanlu.feature.review.ReviewHubScreen
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularyViewModel
 import com.wxkzd.yuanlu.theme.ThemeMode
 
@@ -35,11 +35,11 @@ private data class TabItem(
     val icon: androidx.compose.ui.graphics.vector.ImageVector
 )
 
-/** 对齐 Web MobileBottomNav：首页 / 发现 / 生词本 / 我的 */
+/** 对齐小程序 4 个主 Tab：首页 / 发现 / 复习 / 我的 */
 private val TABS = listOf(
     TabItem("首页", Icons.Filled.Home),
     TabItem("发现", Icons.Filled.Explore),
-    TabItem("生词本", Icons.Filled.Translate),
+    TabItem("复习", Icons.Filled.MenuBook),
     TabItem("我的", Icons.Filled.Person)
 )
 
@@ -66,7 +66,12 @@ fun MainScreen(
     onOpenFavorites: () -> Unit = {},
     onOpenListeningHistory: () -> Unit = {},
     onOpenLearningPaths: () -> Unit = {},
-    onOpenPronunciationNotebook: () -> Unit = {}
+    onOpenPronunciationNotebook: () -> Unit = {},
+    onOpenSentenceDeck: () -> Unit = {},
+    onOpenSentenceShadowing: (sentenceId: Int, subtitleId: Int?) -> Unit = { _, _ -> },
+    onOpenWeaknessPractice: () -> Unit = {},
+    onOpenSpeechLeaderboard: () -> Unit = {},
+    onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit = { _, _ -> }
 ) {
     // 全屏卡片复习打开时隐藏底部导航（复习层挂在全局根层级，盖住迷你播放条）
     val vocabularyState by vocabularyViewModel.uiState.collectAsStateWithLifecycle()
@@ -115,15 +120,24 @@ fun MainScreen(
                     onViewAllChannels = onViewAllChannels,
                     onOpenSearch = onOpenSearch
                 )
-                // 生词本：列表 + 全屏卡片复习（游客引导，对齐 Web /library/vocabulary）
+                // 复习中心：生词本 / 句子本 / 发音弱项本三 Tab（游客引导）
                 2 -> {
                     if (isLoggedIn) {
-                        VocabularyScreen(viewModel = vocabularyViewModel)
+                        ReviewHubScreen(
+                            vocabularyViewModel = vocabularyViewModel,
+                            onOpenSentenceDeck = onOpenSentenceDeck,
+                            onOpenSentenceShadowing = onOpenSentenceShadowing,
+                            onOpenEpisode = onOpenEpisode,
+                            onOpenPractice = onOpenWeaknessPractice,
+                            onOpenLeaderboard = onOpenSpeechLeaderboard,
+                            onOpenSpeechEval = onOpenSpeechEval,
+                            onGoDiscover = { onSelectTab(1) }
+                        )
                     } else {
                         LoginGateScreen(
                             onLogin = onLogin,
-                            title = "构建你的生词本",
-                            description = "收听时点词即存，随时随地复习你积累的每一个表达。"
+                            title = "开启你的专属复习中心",
+                            description = "生词本、句子本与发音弱项本合一，按遗忘曲线科学巩固每一个表达。"
                         )
                     }
                 }

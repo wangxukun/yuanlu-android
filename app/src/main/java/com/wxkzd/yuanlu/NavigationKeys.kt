@@ -60,3 +60,12 @@ import kotlinx.serialization.Serializable
 
 /** 发音达人榜（周期×维度双 Tab 排行，复刻 Web /library/pronunciation/leaderboard），需登录 */
 @Serializable data object SpeechLeaderboardNav : NavKey
+
+/** 刷句卡片流复习页（顺序/按标签/SRS 遗忘曲线 + 跨集原声回放），需登录 */
+@Serializable data class SentenceDeckNav(val focusSubtitleId: Int? = null) : NavKey
+
+/** 句子本影子跟读评测页（复刻小程序 pages/review/shadowing，按收藏句列表逐句跟读），需登录 */
+@Serializable data class SentenceShadowingNav(
+    val sentenceId: Int? = null,
+    val subtitleId: Int? = null
+) : NavKey

@@ -213,6 +213,50 @@ data class VocabularyReviewOutcome(
     val daysAdded: Int
 )
 
+// ---------- 收藏句子（对齐 /api/sentences/*，精听/评测/句子本/刷句卡共用同一数据源） ----------
+
+data class SavedSentence(
+    val id: Int,
+    val episodeid: String,
+    val episodeTitle: String = "",
+    val podcastTitle: String? = null,
+    val subtitleId: Int? = null,
+    val startTime: Double = 0.0,
+    val endTime: Double = 0.0,
+    val enText: String,
+    val zhText: String? = null,
+    val note: String? = null,
+    val tags: List<String> = emptyList(),
+    val proficiency: Int = 0,
+    val nextReviewAt: String? = null,
+    val createAt: String = "",
+    val updateAt: String = "",
+    /** 语料切片直链（GET /api/sentences/list 可选附带，用于跨集原声快速回放） */
+    val clipAudioUrl: String? = null,
+    val clipOffset: Double? = null,
+    val clipDuration: Double? = null
+)
+
+data class SentenceKeysResult(
+    val subtitleIds: Set<Int> = emptySet(),
+    val allTags: List<String> = emptyList()
+)
+
+data class SentenceToggleResult(
+    val saved: Boolean,
+    val sentence: SavedSentence? = null,
+    val quotaExceeded: Boolean = false,
+    val totalCount: Int? = null,
+    val limit: Int? = null
+)
+
+data class SentenceReviewOutcome(
+    val id: Int,
+    val proficiency: Int,
+    val nextReviewAt: String?,
+    val daysAdded: Int = 0
+)
+
 /** 剧集评论（树形：根评论带 replies，字段对齐 /api/comment/list） */
 data class Comment(
     val commentid: Int,

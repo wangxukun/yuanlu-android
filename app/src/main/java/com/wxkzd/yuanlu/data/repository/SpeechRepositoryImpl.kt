@@ -12,6 +12,8 @@ import com.wxkzd.yuanlu.domain.model.SpeechLeaderboard
 import com.wxkzd.yuanlu.domain.model.SpeechNotebook
 import com.wxkzd.yuanlu.domain.model.SpeechPracticeData
 import com.wxkzd.yuanlu.domain.model.WeakSentenceRecord
+import com.wxkzd.yuanlu.domain.repository.DiagnosticTrendPoint
+import com.wxkzd.yuanlu.domain.repository.SpeechQuotaInfo
 import com.wxkzd.yuanlu.domain.repository.SpeechRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,6 +53,20 @@ class SpeechRepositoryImpl @Inject constructor(
         subtitleId: Int,
         targetText: String,
         wavBytes: ByteArray
+    ): Result<SpeechEvalResult> = evaluateWithScenario(
+        episodeId = episodeId,
+        subtitleId = subtitleId,
+        targetText = targetText,
+        wavBytes = wavBytes,
+        scenario = null
+    )
+
+    override suspend fun evaluateWithScenario(
+        episodeId: String,
+        subtitleId: Int?,
+        targetText: String,
+        wavBytes: ByteArray,
+        scenario: String?
     ): Result<SpeechEvalResult> = withContext(Dispatchers.IO) {
         try {
             val audioBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
@@ -59,7 +75,8 @@ class SpeechRepositoryImpl @Inject constructor(
                     episodeId = episodeId,
                     subtitleId = subtitleId,
                     targetText = targetText,
-                    audioBase64 = audioBase64
+                    audioBase64 = audioBase64,
+                    scenario = scenario
                 )
             )
             val data = response.data
@@ -90,6 +107,64 @@ class SpeechRepositoryImpl @Inject constructor(
             Result.NetworkError
         }
     }
+
+    override suspend fun isSpeechQuotaExhausted(scenario: String): Result<Boolean> =
+        when (val res = getSpeechQuota(scenario)) {
+            is Result.Success -> Result.Success(res.data.exhausted)
+            is Result.Error -> res
+            Result.NetworkError -> Result.NetworkError
+        }
+
+    override suspend fun getSpeechQuota(scenario: String): Result<SpeechQuotaInfo> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = api.getQuota(scenario)
+                val data = response.data
+                if (response.success && data != null) {
+                    val limit = if (data.limit > 0) data.limit else 5
+                    Result.Success(
+                        SpeechQuotaInfo(
+                            used = data.used.coerceAtLeast(0),
+                            limit = limit,
+                            exhausted = data.exhausted
+                        )
+                    )
+                } else {
+                    Result.Success(SpeechQuotaInfo())
+                }
+            } catch (e: HttpException) {
+                Result.Error(e.code(), httpMessage(e) ?: "配额查询失败")
+            } catch (_: IOException) {
+                Result.NetworkError
+            }
+        }
+
+    override suspend fun getDiagnosticTrend(): Result<List<DiagnosticTrendPoint>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = api.getDiagnostic()
+                val data = response.data
+                if (response.success && data != null) {
+                    val points = data.trend
+                        .filter { it.month.isNotBlank() }
+                        .map {
+                            DiagnosticTrendPoint(
+                                month = it.month,
+                                avgScore = kotlin.math.round(it.avgScore).toInt(),
+                                count = it.count
+                            )
+                        }
+                        .sortedBy { it.month }
+                    Result.Success(points)
+                } else {
+                    Result.Error(0, response.error ?: "诊断数据加载失败")
+                }
+            } catch (e: HttpException) {
+                Result.Error(e.code(), httpMessage(e) ?: notebookErrorMessage(e.code()))
+            } catch (_: IOException) {
+                Result.NetworkError
+            }
+        }
 
     override suspend fun getSpeechDetail(recognitionId: Long): Result<SpeechEvalResult> =
         withContext(Dispatchers.IO) {

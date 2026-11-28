@@ -29,10 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
@@ -70,6 +73,7 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -123,7 +127,14 @@ fun SpeechEvalCard(
     /** 已保存生词集合（句内已保存词 primary 标色；未传入不标色） */
     savedWords: StateFlow<Set<String>?>? = null,
     /** 点词查词回调（word 为带标点原词，由查词入口统一清洗） */
-    onWordClick: ((word: String, timestampSec: Double) -> Unit)? = null
+    onWordClick: ((word: String, timestampSec: Double) -> Unit)? = null,
+    /** 影子跟读扩展槽位：收藏书签与单句循环（传入任一回调即渲染 5 按钮等距顶栏） */
+    isBookmarked: Boolean = false,
+    onToggleBookmark: (() -> Unit)? = null,
+    isLooping: Boolean = false,
+    onToggleLoop: (() -> Unit)? = null,
+    /** 是否使用衬线字体渲染英文原句（影子跟读对齐小程序 font-serif） */
+    useSerifFont: Boolean = false
 ) {
     val subtitle = state.current ?: return
 
@@ -131,6 +142,8 @@ fun SpeechEvalCard(
     LaunchedEffect(subtitle.id, state.settings.textMode) {
         onPrefetchIpa(subtitle)
     }
+
+    val showExtendedActions = onToggleBookmark != null || onToggleLoop != null
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -144,9 +157,9 @@ fun SpeechEvalCard(
                 .padding(16.dp)
                 .animateContentSize()
         ) {
-            // ---- 顶部操作栏：AI 朗读 / 原声播放 / 慢速播放 + 最近得分（居右，仅有历史得分时显示） ----
+            // ---- 顶部操作栏：标准 3 钮（+ 最近得分）或影子跟读 5 钮（+ 收藏书签 / 单句循环） ----
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = if (showExtendedActions) Arrangement.SpaceBetween else Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 CircleActionIconButton(
@@ -170,7 +183,27 @@ fun SpeechEvalCard(
                     enabled = state.phase != EvalPhase.EVALUATING,
                     onClick = { onPlayOriginal(0.75f) }
                 )
-                if (state.latestRecord != null) {
+                if (onToggleBookmark != null) {
+                    CircleActionIconButton(
+                        icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        label = "收藏书签",
+                        active = false,
+                        enabled = state.phase != EvalPhase.EVALUATING,
+                        iconTintOverride = if (isBookmarked) Color(0xFFD98A17) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = onToggleBookmark
+                    )
+                }
+                if (onToggleLoop != null) {
+                    CircleActionIconButton(
+                        icon = Icons.Filled.Repeat,
+                        label = "单句循环",
+                        active = isLooping,
+                        enabled = state.phase != EvalPhase.EVALUATING,
+                        iconTintOverride = if (isLooping) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = onToggleLoop
+                    )
+                }
+                if (!showExtendedActions && state.latestRecord != null) {
                     Spacer(modifier = Modifier.weight(1f))
                     CircleActionIconButton(
                         icon = Icons.Filled.Leaderboard,
@@ -193,7 +226,8 @@ fun SpeechEvalCard(
                 highlightPositionMs = highlightPositionMs,
                 savedWords = savedWords,
                 onWordClick = onWordClick,
-                onToggleReveal = onToggleBlindReveal
+                onToggleReveal = onToggleBlindReveal,
+                useSerifFont = useSerifFont
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -252,7 +286,8 @@ private fun SubtitleSection(
     highlightPositionMs: StateFlow<Long?>?,
     savedWords: StateFlow<Set<String>?>?,
     onWordClick: ((word: String, timestampSec: Double) -> Unit)?,
-    onToggleReveal: () -> Unit
+    onToggleReveal: () -> Unit,
+    useSerifFont: Boolean = false
 ) {
     val englishSize = when (settings.fontSizeLevel) {
         0 -> 17.sp
@@ -297,7 +332,8 @@ private fun SubtitleSection(
                 savedWords = saved,
                 onWordClick = onWordClick,
                 showCn = showCn,
-                onToggleCn = { translationOverride = !showCn }
+                onToggleCn = { translationOverride = !showCn },
+                useSerifFont = useSerifFont
             )
         }
 
@@ -428,7 +464,8 @@ private fun InteractiveSentenceText(
     savedWords: Set<String>?,
     onWordClick: ((word: String, timestampSec: Double) -> Unit)?,
     showCn: Boolean,
-    onToggleCn: () -> Unit
+    onToggleCn: () -> Unit,
+    useSerifFont: Boolean = false
 ) {
     val isDark = isDarkAppearance()
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -479,6 +516,7 @@ private fun InteractiveSentenceText(
             }
         ),
         fontSize = fontSize,
+        fontFamily = if (useSerifFont) FontFamily.Serif else null,
         fontWeight = FontWeight.Bold,
         lineHeight = (fontSize.value * 1.5f).sp,
         color = onSurfaceColor,
@@ -1079,9 +1117,16 @@ private fun CircleActionIconButton(
     label: String,
     active: Boolean,
     enabled: Boolean,
+    iconTintOverride: Color? = null,
     onClick: () -> Unit
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .let { base -> if (enabled) base.clickable { onClick() } else base }
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+    ) {
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -1095,15 +1140,13 @@ private fun CircleActionIconButton(
                     if (active) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                     CircleShape
-                )
-                .let { base -> if (enabled) base.clickable { onClick() } else base }
-                .padding(0.dp),
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color.White else MaterialTheme.colorScheme.primary,
+                tint = iconTintOverride ?: if (active) Color.White else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp)
             )
         }

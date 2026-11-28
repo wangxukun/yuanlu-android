@@ -90,6 +90,7 @@ import com.wxkzd.yuanlu.feature.player.Primary500
 import com.wxkzd.yuanlu.feature.player.Primary600
 import com.wxkzd.yuanlu.feature.player.Primary900
 import com.wxkzd.yuanlu.feature.player.isDarkAppearance
+import com.wxkzd.yuanlu.feature.review.QuotaStatusCard
 import com.wxkzd.yuanlu.ui.components.EmptyBox
 import com.wxkzd.yuanlu.ui.components.ErrorBox
 import com.wxkzd.yuanlu.ui.components.LoadingBox
@@ -188,8 +189,9 @@ private fun wordAudioUrl(item: VocabularyItem): String =
         ?: item.speakUrl
         ?: youdaoDictVoiceUrl(item.word)
 
+/** 暴露给测试与预览复用 */
 @Composable
-private fun VocabularyListContent(
+internal fun VocabularyListContent(
     state: VocabularyUiState,
     onSearch: (String) -> Unit,
     onTab: (VocabStatusTab) -> Unit,
@@ -207,38 +209,27 @@ private fun VocabularyListContent(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 标题
-        item {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.MenuBook,
-                        contentDescription = null,
-                        tint = if (isDarkAppearance()) Primary400 else Primary600,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "生词本",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "管理你的生词收藏并进行科学的间隔复习。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
         // 统计卡：总计 / 待复习 / 已掌握
         item { StatsRow(state) }
 
         // 复习入口横幅
         item { ReviewBanner(state = state, onStartReview = onStartReview) }
+
+        // 免费用户配额双栏卡：生词本容量 / 今日收藏生词（会员隐藏，对齐小程序 quota-card）
+        if (!state.isMember) {
+            item {
+                QuotaStatusCard(
+                    primaryLabel = "生词本容量",
+                    primaryStatusText = state.quotaPrimaryText,
+                    primaryUsed = state.total,
+                    primaryLimit = VocabularyUiState.FREE_VOCABULARY_LIMIT,
+                    dailyLabel = "今日收藏生词",
+                    dailyStatusText = state.quotaDailyText,
+                    dailyUsed = state.todayAddedCount,
+                    dailyLimit = VocabularyUiState.FREE_VOCABULARY_DAILY_LIMIT
+                )
+            }
+        }
 
         // 状态 Tab + 搜索 + 排序
         item {
@@ -387,10 +378,16 @@ private fun ReviewBanner(state: VocabularyUiState, onStartReview: () -> Unit) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = Color.White,
-                    modifier = Modifier.clickable(onClickLabel = "开始复习") { onStartReview() }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClickLabel = "开始复习") { onStartReview() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
