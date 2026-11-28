@@ -12,12 +12,16 @@ import com.wxkzd.yuanlu.domain.model.PodcastDetail
 import com.wxkzd.yuanlu.domain.model.SubtitleBundle
 import com.wxkzd.yuanlu.domain.model.Tag
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 /**
  * ProgressReporter 状态机测试：周期防抖 / 暂停冲刷 / 结尾完成 / 播完一次性 /
@@ -178,10 +182,151 @@ class ProgressReporterTest {
         runCurrent()
         assertEquals(1, repo.calls.size)
     }
+
+    @Test
+    fun `游客切集与停止均不上报远端但写入本地guest进度`() = runTest {
+        token.value = null
+        val cache = InMemoryProgressCache()
+        val state = MutableStateFlow(PlayerState())
+        val reporter = ProgressReporter(
+            state,
+            token,
+            RecordingRepository().also { repo = it },
+            backgroundScope,
+            localCache = cache
+        )
+        reporter.start()
+        runCurrent()
+
+        state.value = PlayerState(currentEpisode = episode("e1"), isPlaying = true, currentPosition = 45_000, duration = 600_000)
+        runCurrent()
+        state.value = PlayerState(currentEpisode = episode("e2"), isPlaying = true, currentPosition = 5_000, duration = 600_000)
+        runCurrent()
+        state.value = PlayerState()
+        runCurrent()
+
+        assertEquals(0, repo.calls.size)
+        val savedE1 = cache.read(PlaybackResumePolicy.GUEST_ACCOUNT_KEY, "e1")
+        assertNotNull(savedE1)
+        assertEquals(45_000L, savedE1?.positionMs)
+    }
+
+    @Test
+    fun `队列自动连播距尾5秒内切集将上一集记为已完成`() = runTest {
+        val state = MutableStateFlow(PlayerState())
+        val reporter = ProgressReporter(state, token, RecordingRepository().also { repo = it }, backgroundScope)
+        reporter.start()
+        runCurrent()
+
+        state.value = PlayerState(
+            currentEpisode = episode("e1"),
+            isPlaying = true,
+            currentPosition = 597_000,
+            duration = 600_000
+        )
+        runCurrent()
+        // 周期上报在 597s 记为未完成，随后 ExoPlayer 自动连播切到 e2（不发 STATE_ENDED）
+        state.value = PlayerState(
+            currentEpisode = episode("e2"),
+            isPlaying = true,
+            currentPosition = 0,
+            duration = 600_000
+        )
+        runCurrent()
+
+        assertEquals(
+            listOf(Triple("e1", 597f, false), Triple("e1", 597f, true)),
+            repo.calls
+        )
+    }
+
+    @Test
+    fun `断网失败保留待同步本地标记且恢复成功后清零`() = runTest {
+        val cache = InMemoryProgressCache()
+        val recordingRepo = RecordingRepository(nextResult = { Result.NetworkError })
+        val state = MutableStateFlow(PlayerState())
+        val reporter = ProgressReporter(
+            state,
+            token,
+            recordingRepo,
+            backgroundScope,
+            localCache = cache
+        )
+        reporter.start()
+        runCurrent()
+
+        state.value = PlayerState(
+            currentEpisode = episode("e1"),
+            isPlaying = false,
+            currentPosition = 120_000,
+            duration = 600_000
+        )
+        runCurrent()
+
+        val accountKey = PlaybackResumePolicy.accountKeyFromToken("jwt-token")
+        val offlineSaved = cache.read(accountKey, "e1")
+        assertNotNull(offlineSaved)
+        assertEquals(120_000L, offlineSaved?.positionMs)
+        assertTrue(offlineSaved?.pendingRemoteSync == true)
+
+        recordingRepo.nextResult = { Result.Success(Unit) }
+        state.value = state.value.copy(currentPosition = 150_000)
+        runCurrent()
+
+        val syncedSaved = cache.read(accountKey, "e1")
+        assertEquals(150_000L, syncedSaved?.positionMs)
+        assertFalse(syncedSaved?.pendingRemoteSync == true)
+    }
+
+    @Test
+    fun `串行上报避免旧PATCH覆盖新进度`() = runTest {
+        val firstGate = CompletableDeferred<Unit>()
+        val startedOrder = mutableListOf<Float>()
+        val finishedOrder = mutableListOf<Float>()
+        val recordingRepo = RecordingRepository(
+            onUpload = { _, seconds, _ ->
+                startedOrder += seconds
+                if (seconds == 20f) firstGate.await()
+                finishedOrder += seconds
+                Result.Success(Unit)
+            }
+        )
+        val state = MutableStateFlow(PlayerState())
+        val reporter = ProgressReporter(state, token, recordingRepo, backgroundScope)
+        reporter.start()
+        runCurrent()
+
+        state.value = PlayerState(currentEpisode = episode("e1"), isPlaying = true, currentPosition = 20_000)
+        runCurrent()
+        // 紧接着暂停到 25s：必须等 20s 请求完成后再发 25s
+        state.value = state.value.copy(isPlaying = false, currentPosition = 25_000)
+        runCurrent()
+        assertEquals(listOf(20f), startedOrder)
+
+        firstGate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(20f, 25f), startedOrder)
+        assertEquals(listOf(20f, 25f), finishedOrder)
+    }
+}
+
+private class InMemoryProgressCache : ProgressLocalCache {
+    private val store = mutableMapOf<Pair<String, String>, LocalEpisodeProgress>()
+    override suspend fun read(accountKey: String, episodeId: String): LocalEpisodeProgress? =
+        store[accountKey to episodeId]
+    override suspend fun save(accountKey: String, episodeId: String, record: LocalEpisodeProgress) {
+        store[accountKey to episodeId] = record
+    }
+    override suspend fun clear(accountKey: String, episodeId: String) {
+        store.remove(accountKey to episodeId)
+    }
 }
 
 /** 只记录 updateEpisodeProgress 调用；其余方法本测试不会触达 */
-private class RecordingRepository : ContentRepository {
+private class RecordingRepository(
+    var nextResult: () -> Result<Unit> = { Result.Success(Unit) },
+    private val onUpload: (suspend (String, Float, Boolean) -> Result<Unit>)? = null
+) : ContentRepository {
     val calls = mutableListOf<Triple<String, Float, Boolean>>()
 
     override suspend fun updateEpisodeProgress(
@@ -190,7 +335,7 @@ private class RecordingRepository : ContentRepository {
         isFinished: Boolean
     ): Result<Unit> {
         calls += Triple(episodeid, progressSeconds, isFinished)
-        return Result.Success(Unit)
+        return onUpload?.invoke(episodeid, progressSeconds, isFinished) ?: nextResult()
     }
 
     override suspend fun getLatestEpisodes(page: Int, pageSize: Int): Result<List<Episode>> = error("unused")

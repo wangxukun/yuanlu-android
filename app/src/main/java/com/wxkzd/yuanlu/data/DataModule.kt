@@ -74,19 +74,21 @@ object DataModule {
         return SpeechRepositoryImpl(api)
     }
 
-    /** 应用级进度上报器：观察全局播放状态流，防抖上报 listening_history */
+    /** 应用级进度上报器：观察全局播放状态流，防抖上报 listening_history 并落本地缓存 */
     @Provides
     @Singleton
     fun provideProgressReporter(
         playerController: PlayerController,
         tokenStore: TokenStore,
-        contentRepository: ContentRepository
+        contentRepository: ContentRepository,
+        localProgressStore: com.wxkzd.yuanlu.core.media.LocalProgressStore
     ): ProgressReporter {
         return ProgressReporter(
             playerState = playerController.playerState,
             tokenFlow = tokenStore.tokenFlow,
             repository = contentRepository,
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            localCache = localProgressStore
         )
     }
 

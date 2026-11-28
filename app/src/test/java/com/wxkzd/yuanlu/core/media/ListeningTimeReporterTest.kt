@@ -120,6 +120,59 @@ class ListeningTimeReporterTest {
         runCurrent()
         assertEquals(listOf(30), repo.calls)
     }
+
+    @Test
+    fun `重复生命周期事件与高频状态发射不得重复累计或双报`() = runTest {
+        val state = MutableStateFlow(PlayerState(currentEpisode = episode("e1"), isPlaying = true))
+        val repo = RecordingAuthRepository()
+        val reporter = ListeningTimeReporter(state, token, repo, backgroundScope)
+        reporter.start()
+        reporter.start() // 重复启动幂等
+        runCurrent()
+
+        repeat(5) { idx ->
+            advanceTimeBy(1_000)
+            state.value = state.value.copy(currentPosition = (idx + 1) * 1000L)
+            runCurrent()
+        }
+        // 连续两次暂停态发射只冲刷一次
+        state.value = state.value.copy(isPlaying = false, currentPosition = 5_000L)
+        runCurrent()
+        state.value = state.value.copy(isPlaying = false, currentPosition = 5_100L)
+        runCurrent()
+
+        assertEquals(listOf(5), repo.calls)
+    }
+
+    @Test
+    fun `播放中直接登出或换号立即停表并隔离上一账号秒数`() = runTest {
+        val state = MutableStateFlow(PlayerState(currentEpisode = episode("e1"), isPlaying = true))
+        val repo = RecordingAuthRepository()
+        ListeningTimeReporter(state, token, repo, backgroundScope).start()
+        runCurrent()
+
+        // 账号 A 播放 12 秒后直接切换账号 B（未触发暂停）：A 的 12 秒丢弃，B 从 0 重新累计
+        advanceTimeBy(12_500)
+        runCurrent()
+        token.value = "jwt-token-account-B"
+        runCurrent()
+
+        advanceTimeBy(20_500)
+        runCurrent()
+        assertEquals(0, repo.calls.size) // 若串号累计则 12+20>=30 会误报
+
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(listOf(30), repo.calls)
+
+        // 播放中直接登出（不触发 isPlaying=false），后续时间不再累计也不上报
+        advanceTimeBy(5_500)
+        token.value = null
+        runCurrent()
+        advanceTimeBy(40_000)
+        runCurrent()
+        assertEquals(listOf(30), repo.calls)
+    }
 }
 
 /** 只记录 reportListeningSeconds 调用；其余方法本测试不会触达 */

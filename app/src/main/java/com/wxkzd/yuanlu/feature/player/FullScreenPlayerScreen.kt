@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -106,12 +108,16 @@ fun FullScreenPlayerScreen(
     onToggleLoopMode: () -> Unit,
     onApplySleepConfig: (SleepConfig) -> Unit,
     onCancelSleepTimer: () -> Unit,
+    onSkipPrevious: () -> Unit = {},
+    onSkipNext: () -> Boolean = { false },
+    onSelectQueueIndex: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val episode = state.currentEpisode ?: return
     val context = LocalContext.current
     BackHandler(onBack = onCollapse)
     var sleepSheetOpen by remember { mutableStateOf(false) }
+    var queueSheetOpen by remember { mutableStateOf(false) }
 
     val isDark = isDarkAppearance()
     val sheetBg = if (isDark) Ink950 else Color.White
@@ -283,9 +289,7 @@ fun FullScreenPlayerScreen(
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable(onClickLabel = "播放列表") {
-                            Toast.makeText(context, "播放队列功能即将上线", Toast.LENGTH_SHORT).show()
-                        }
+                        .clickable(onClickLabel = "播放列表") { queueSheetOpen = true }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -297,7 +301,7 @@ fun FullScreenPlayerScreen(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "播放列表",
+                        text = if (state.queue.size > 1) "播放列表 (${state.queue.size})" else "播放列表",
                         style = MaterialTheme.typography.labelMedium,
                         color = iconTint
                     )
@@ -400,12 +404,12 @@ fun FullScreenPlayerScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SkipPrevious,
-                        contentDescription = "重新播放本集",
+                        contentDescription = if (state.hasPrevious) "上一集" else "重新播放本集",
                         tint = if (isDark) Ink300 else Ink700,
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .clickable { onSeekTo(0L) }
+                            .clickable { onSkipPrevious() }
                     )
                     BigPlayButton(
                         isPlaying = state.isPlaying,
@@ -415,12 +419,18 @@ fun FullScreenPlayerScreen(
                     Icon(
                         imageVector = Icons.Filled.SkipNext,
                         contentDescription = "下一集",
-                        tint = if (isDark) Ink300 else Ink700,
+                        tint = if (state.hasNext) {
+                            if (isDark) Ink300 else Ink700
+                        } else {
+                            (if (isDark) Ink300 else Ink700).copy(alpha = 0.4f)
+                        },
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
                             .clickable {
-                                Toast.makeText(context, "播放队列功能即将上线", Toast.LENGTH_SHORT).show()
+                                if (!onSkipNext()) {
+                                    Toast.makeText(context, "已是最后一集", Toast.LENGTH_SHORT).show()
+                                }
                             }
                     )
                 }
@@ -482,6 +492,23 @@ fun FullScreenPlayerScreen(
                     letterSpacing = 1.sp
                 )
             }
+        }
+    }
+
+    // ---- 「播放列表」底部弹层（对齐小程序 player-panel 真实播放队列） ----
+    if (queueSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { queueSheetOpen = false },
+            containerColor = if (isDark) Ink900 else Color.White
+        ) {
+            PlaybackQueueSheet(
+                state = state,
+                onSelect = { index ->
+                    onSelectQueueIndex(index)
+                    queueSheetOpen = false
+                },
+                onClose = { queueSheetOpen = false }
+            )
         }
     }
 
@@ -878,6 +905,148 @@ private fun BigPlayButton(
                 tint = Color.White,
                 modifier = Modifier.size(36.dp)
             )
+        }
+    }
+}
+
+/**
+ * 「播放列表」底部弹层（复刻小程序 components/player/player-panel 队列抽屉）：
+ * 展示当前入队剧集，当前集高亮并显示「正在播放」，点击条目直接切播。
+ */
+@Composable
+private fun PlaybackQueueSheet(
+    state: PlayerState,
+    onSelect: (Int) -> Unit,
+    onClose: () -> Unit
+) {
+    val isDark = isDarkAppearance()
+    val titleColor = if (isDark) Ink50 else Ink900
+    val subColor = if (isDark) Ink400 else Ink500
+    val activeBg = if (isDark) Primary900.copy(alpha = 0.35f) else Primary50
+    val activeAccent = if (isDark) Primary400 else Primary600
+    val currentId = state.currentEpisode?.episodeid
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "播放列表 (${state.queue.size})",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "关闭播放列表") { onClose() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "关闭",
+                    tint = subColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (state.queue.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "播放列表为空",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = subColor
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                itemsIndexed(
+                    items = state.queue,
+                    key = { index, item -> "${item.episodeid}_$index" }
+                ) { index, item ->
+                    val isCurrent = index == state.currentQueueIndex ||
+                        (state.currentQueueIndex < 0 && item.episodeid == currentId)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isCurrent) activeBg else Color.Transparent)
+                            .clickable { onSelect(index) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(
+                            url = item.coverUrl,
+                            contentDescription = item.title,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 10.dp,
+                            fallbackUrl = item.coverFallbackUrl
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isCurrent && state.isPlaying) {
+                                    Icon(
+                                        imageVector = Icons.Filled.GraphicEq,
+                                        contentDescription = null,
+                                        tint = activeAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isCurrent) activeAccent else titleColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = item.podcastTitle ?: "远路播客",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isCurrent) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (state.isPlaying) "正在播放" else "当前集",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = activeAccent
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

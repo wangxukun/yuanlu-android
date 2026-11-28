@@ -32,6 +32,10 @@ fun SleepConfig.describe(): String = when (this) {
 
 data class PlayerState(
     val currentEpisode: Episode? = null,
+    /** 当前播放队列（单集起播含本集及相关剧集，学习路径起播含路径可播剧集） */
+    val queue: List<Episode> = emptyList(),
+    /** 当前剧集在 [queue] 中的下标；空队列为 -1 */
+    val currentQueueIndex: Int = -1,
     val isPlaying: Boolean = false,
     val currentPosition: Long = 0L,
     val duration: Long = 0L,
@@ -50,4 +54,11 @@ data class PlayerState(
     val sleepTimer: SleepTimer? = null,
     /** 上次使用的定时配置（弹层「上次定时」行 + Switch 快捷重开） */
     val lastSleepConfig: SleepConfig? = null
-)
+) {
+    val hasPrevious: Boolean
+        get() = queue.size > 1 && (currentQueueIndex > 0 || loopMode == LoopMode.ALL)
+
+    val hasNext: Boolean
+        get() = queue.size > 1 &&
+            ((currentQueueIndex in 0 until queue.lastIndex) || loopMode == LoopMode.ALL)
+}

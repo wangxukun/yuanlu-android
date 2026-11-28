@@ -3,6 +3,8 @@ package com.wxkzd.yuanlu.feature.learningpath
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.auth.TokenStore
+import com.wxkzd.yuanlu.core.media.LocalProgressStore
+import com.wxkzd.yuanlu.core.media.PlaybackResumePolicy
 import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.Episode
@@ -49,7 +51,8 @@ class LearningPathDetailViewModel @Inject constructor(
     private val contentRepository: ContentRepository,
     private val playerController: PlayerController,
     private val tokenStore: TokenStore,
-    private val learningPathCenter: LearningPathCenter
+    private val learningPathCenter: LearningPathCenter,
+    private val localProgressStore: LocalProgressStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LearningPathDetailUiState())
@@ -100,12 +103,18 @@ class LearningPathDetailViewModel @Inject constructor(
             queue.isEmpty() -> _toast.value = "路径中的剧集均为专属内容，升级会员后可播放"
             else -> {
                 if (skipped > 0) _toast.value = "已跳过 $skipped 个专属剧集"
-                val first = queue.first()
-                playerController.playAll(
-                    episodes = queue,
-                    startPositionMs = resumePositionMs(first),
-                    shuffle = shuffle
-                )
+                val ordered = if (shuffle) queue.shuffled() else queue
+                val first = ordered.first()
+                viewModelScope.launch {
+                    val accountKey = PlaybackResumePolicy.accountKeyFromToken(tokenStore.getToken())
+                    val local = localProgressStore.read(accountKey, first.episodeid)
+                    val startMs = PlaybackResumePolicy.resolveResumePositionMs(first, local)
+                    playerController.playAll(
+                        episodes = ordered,
+                        startPositionMs = startMs,
+                        shuffle = false
+                    )
+                }
             }
         }
     }
@@ -282,12 +291,7 @@ class LearningPathDetailViewModel @Inject constructor(
         }
 
         /** 断点续播起点（对齐 PlayerViewModel.resumePositionMs 口径） */
-        fun resumePositionMs(episode: Episode): Long {
-            val progress = episode.progressSeconds
-            if (progress <= 30) return 0L
-            val duration = episode.duration
-            if (duration > 0 && progress >= duration - 15) return 0L
-            return progress * 1000L
-        }
+        fun resumePositionMs(episode: Episode): Long =
+            PlaybackResumePolicy.resolveResumePositionMs(episode)
     }
 }

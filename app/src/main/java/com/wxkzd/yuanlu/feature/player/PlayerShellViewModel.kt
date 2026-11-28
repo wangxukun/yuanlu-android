@@ -53,4 +53,13 @@ class PlayerShellViewModel @Inject constructor(
 
     /** 取消定时关闭 */
     fun cancelSleepTimer() = playerController.cancelSleepTimer()
+
+    /** 上一集（队首无列表循环时回到本集开头） */
+    fun skipToPrevious(): Boolean = playerController.skipToPrevious()
+
+    /** 下一集（队尾无列表循环时返回 false） */
+    fun skipToNext(): Boolean = playerController.skipToNext()
+
+    /** 点击播放列表条目切集 */
+    fun playQueueIndex(index: Int) = playerController.playQueueIndex(index)
 }

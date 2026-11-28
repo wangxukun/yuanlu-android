@@ -3,6 +3,8 @@ package com.wxkzd.yuanlu.feature.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.auth.TokenStore
+import com.wxkzd.yuanlu.core.media.LocalProgressStore
+import com.wxkzd.yuanlu.core.media.PlaybackResumePolicy
 import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.Comment
@@ -54,7 +56,8 @@ class PlayerViewModel @Inject constructor(
     private val playerController: PlayerController,
     private val contentRepository: ContentRepository,
     private val tokenStore: TokenStore,
-    private val favoriteCenter: FavoriteCenter
+    private val favoriteCenter: FavoriteCenter,
+    private val localProgressStore: LocalProgressStore
 ) : ViewModel() {
 
     val playerState = playerController.playerState
@@ -74,9 +77,10 @@ class PlayerViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val activeSubtitleIndex: StateFlow<Int> = combine(
-        playerController.playerState.map { it.currentPosition },
+        playerController.playerState.map { it.currentEpisode?.episodeid to it.currentPosition },
         _subtitles
-    ) { positionMs, subs ->
+    ) { (activeId, positionMs), subs ->
+        if (activeId != loadedEpisodeId) return@combine -1
         val positionSec = positionMs / 1000.0
         subs.indexOfFirst { positionSec >= it.start && positionSec <= it.end }
     }.stateIn(
@@ -191,20 +195,30 @@ class PlayerViewModel @Inject constructor(
                                 episodeCoverUrl = all.firstOrNull { it.episodeid == episodeid }?.coverUrl,
                                 podcastCoverUrl = detail.data.podcast.coverUrl
                             )
+                            val podcastTitle = detail.data.podcast.title
+                            val related = all
+                                .filter { it.episodeid != episodeid }
+                                .take(5)
+                                .map {
+                                    it.copy(
+                                        coverFallbackUrl = podcastCover,
+                                        podcastTitle = it.podcastTitle ?: podcastTitle
+                                    )
+                                }
                             _uiState.update { s ->
                                 s.copy(
                                     episode = s.episode?.let { e ->
                                         e.copy(
                                             coverUrl = signedCover ?: e.coverUrl,
-                                            coverFallbackUrl = podcastCover
+                                            coverFallbackUrl = podcastCover,
+                                            podcastTitle = e.podcastTitle ?: podcastTitle
                                         )
                                     },
-                                    relatedEpisodes = all
-                                        .filter { it.episodeid != episodeid }
-                                        .take(5)
-                                        .map { it.copy(coverFallbackUrl = podcastCover) }
+                                    relatedEpisodes = related
                                 )
                             }
+                            // 若用户先点击播放、播客相关集随后返回，则无打断追加队列尾部
+                            playerController.updateQueueTail(episodeid, related)
                         }
                         else -> Unit
                     }
@@ -248,11 +262,21 @@ class PlayerViewModel @Inject constructor(
             if (intensive) playerController.setIntensiveMode(true)
             playerController.togglePlayPause()
         } else {
-            playerController.play(
-                episode.copy(audioUrl = audioUrl),
-                startPositionMs = resumePositionMs(episode),
-                intensive = intensive
-            )
+            val current = episode.copy(audioUrl = audioUrl)
+            val queue = listOf(current) + state.relatedEpisodes.filter {
+                it.episodeid != current.episodeid && !it.audioUrl.isNullOrBlank()
+            }
+            viewModelScope.launch {
+                val accountKey = PlaybackResumePolicy.accountKeyFromToken(tokenStore.getToken())
+                val local = localProgressStore.read(accountKey, current.episodeid)
+                val startMs = PlaybackResumePolicy.resolveResumePositionMs(current, local)
+                playerController.play(
+                    episode = current,
+                    startPositionMs = startMs,
+                    intensive = intensive,
+                    queue = queue
+                )
+            }
         }
     }
 
@@ -394,14 +418,9 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 断点续播：跳过开头 30s 内的进度，接近结尾视为已听完从头播 */
-    private fun resumePositionMs(episode: Episode): Long {
-        val progress = episode.progressSeconds
-        if (progress <= 30) return 0L
-        val duration = episode.duration
-        if (duration > 0 && progress >= duration - 15) return 0L
-        return progress * 1000L
-    }
+    /** 断点续播：跳过开头 30s 内的进度，接近结尾或已完播从头播 */
+    private fun resumePositionMs(episode: Episode): Long =
+        PlaybackResumePolicy.resolveResumePositionMs(episode)
 }
 
 /** 递归更新树中目标评论的点赞态（乐观翻转或以服务端结果为准） */

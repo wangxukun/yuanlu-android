@@ -2,16 +2,16 @@
 
 ## 当前交接 · 2026-11-28
 
-**任务 02（只读订阅状态）已完成（DONE）；下一任务为 03 · 核实后台服务并补播放队列与续播。**
+**任务 03（后台服务、播放队列与续播）已完成（DONE）；下一任务为 04 · 对齐发现、频道与搜索。**
 
 | 交接项 | 记录 |
 |---|---|
-| Git | Android 当前分支 `feature/weapp-migration`，准备提交任务 02（基于 `186b728c742e40566eb3ccd00adc81cc53bcab9b`）。参考 Worktree `yuanlu-weapp-traditional` 为 detached HEAD `3b94b8e62318b8c80537298a176171effd4bb972`（工作区干净），后端 `yuanlu` 位于 `feat/android-app` `476df311ddadd4b543565b705250995282369fa3`（未改动）。 |
-| 任务 02 交付范围 | 7 个生产 Kotlin 文件、7 个 JVM 测试文件（含新增 `AuthInterceptorTest.kt`、`AuthRepositorySubscriptionTest.kt`）、1 个真机 UI 测试文件（`ProfileScreenSubscriptionTest.kt`）及本任务板。IDE 本地改动 `.idea/deploymentTargetSelector.xml` 与未跟踪 `.idea/doNotAskNotifications.xml` 保持不提交。 |
-| 已实现（任务 02） | `AuthApi` 与仓库（`withContext(Dispatchers.IO)`）读取 `GET /api/user/subscription/status`，解析角色和两个可空到期字段。“我的”在登录、页面恢复、下拉刷新及错误态点击“点击重试”时刷新订阅状态，退出或换号清空上一会话状态并拦截旧会话在途响应写回；短时断网及 5xx 保留同一会话最近一次成功结果，401/403/404 清除订阅状态。延迟 401 仅能清除原请求使用的令牌，`/api/auth/**` 401 与业务 403 不清除登录态。 |
-| 已执行的构建和测试 | `:app:testDebugUnitTest` 通过，200 条（0 失败、0 错误、0 跳过），涵盖拦截器迟到 401/403、裸 JSON 序列化与错误码映射、ViewModel 断网重试与切号并发隔离。`:app:assembleDebug`、`:app:assembleDebugAndroidTest` 通过。`:app:connectedDebugAndroidTest` 因拉取 UTP 依赖时 `maven.aliyun.com` TLS 握手失败未执行，改用 `adb install -r -t` + `adb shell am instrument` 在华为 LYA-AL00（Android 10）直跑 `ProfileScreenSubscriptionTest` 3/3 通过（内存替身，未触碰设备真实登录态）：验证游客态、登录高级会员、断网保持、自然到期转普通用户、管理员无到期日显示“管理员”+“控制台”、初始断网点击重试恢复与退出回游客态。既有未改动的 `ComponentsTest` 存在 2 条旧英文文案断言失败（超出任务 02 范围未改动）。线上联调：原账号显示“高级会员”，退后台回前台返回 HTTP 200，换号显示“普通用户”且旧标识消失。用户确认上述证据满足任务 02 结项。 |
-| 阻塞与待验证 | 任务 02 已结项。后续任务的后端决策仍见 B1–B6（任务 03 专属用例依赖 B1，离线保留策略见 B5，普通剧集与后台播放/队列/进度链路可先行）。 |
-| 下一位 AI 工具 | 进入任务 03：先实机/源码复核后台播放服务与 MediaSession 链路，再补齐播放队列、上一集/下一集切集联动及续播/进度听时上报边界。 |
+| Git | Android 当前分支 `feature/weapp-migration`，准备提交任务 03（基于 `07768a7`）。参考 Worktree `yuanlu-weapp-traditional` 为 detached HEAD `3b94b8e62318b8c80537298a176171effd4bb972`（干净），后端 `yuanlu` 位于 `feat/android-app` `476df311ddadd4b543565b705250995282369fa3`（未改动）。 |
+| 任务 03 交付范围 | 14 个生产 Kotlin 文件（含新增 `LocalProgressStore.kt`）、3 个 JVM 测试文件（含新增 `PlaybackQueueAndResumeTest.kt`）、2 个真机仪器化测试文件（`PlaybackServiceTest.kt`、`FullScreenPlayerQueueTest.kt`）及本任务板。IDE 本地改动 `.idea/deploymentTargetSelector.xml` 与未跟踪 `.idea/doNotAskNotifications.xml` 保持不提交。 |
+| 已实现（任务 03） | 1. 后台服务与媒体会话：`PlaybackService` 配置回跳 `MainActivity` 的 `sessionActivity` 及 `onTaskRemoved` 暂停退出/播放保活策略；`PlayerController` 起播/恢复时懒连接 `MediaController` 至 `PlaybackService`，并为每条 `MediaItem` 填充标题/播客名/封面 `MediaMetadata`。<br>2. 播放队列与切集联动：`PlayerState` 暴露 `queue`/`currentQueueIndex`/`hasPrevious`/`hasNext`；单集起播携带同播客相关剧集入队（支持后到追尾无打断合并），学习路径按洗牌后首集续播；`FullScreenPlayerScreen` 与 `Navigation.kt` 替换原占位 Toast 为「播放列表」底部弹层及真实上一集/下一集切集；修复队列自动切集时「播完本集/按集数」睡眠定时未暂停问题；`IntensiveListeningViewModel` 监听切集自动重载剧集与字幕，`PlayerViewModel`/精听高亮均绑定当前剧集 ID。<br>3. 本地续播与上报加固：新增按账号隔离的 DataStore 本地进度缓存 `LocalProgressStore`（每账号 LRU 50 条）与统一 `PlaybackResumePolicy`（跳过 ≤30s、距尾 ≤15s、已完播，断网未同步优先本地）；`ProgressReporter` 修复游客切集误发远端请求、补齐队列自动连播距尾 ≤5s 记 `isFinished=true`、加 `Mutex` 串行化 PATCH 防乱序覆盖；`ListeningTimeReporter` 改为按令牌追踪会话，播放中登出/换号立即停表并丢弃上一账号未上报秒数，防重复生命周期双计。 |
+| 已执行的构建和测试 | `:app:testDebugUnitTest` 通过，**213 条（0 失败、0 错误、0 跳过）**（新增 13 条覆盖队列逻辑、睡眠结算、断点续播/LRU、游客切集防泄漏、自动连播完播标记、断网本地同步、PATCH 串行序及听时重复事件/换号隔离）。`:app:assembleDebug`、`:app:assembleDebugAndroidTest` 通过，已安装至华为 LYA-AL00（Android 10）。通过 `adb shell am instrument` 直跑真机仪器化测试 **5/5 通过**：`PlaybackServiceTest`（1/1）、`FullScreenPlayerQueueTest`（1/1）、`ProfileScreenSubscriptionTest`（3/3）。用户确认任务 03 验收通过。 |
+| 阻塞与待验证 | 任务 03 已结项（专属剧集用例另依赖 B1，离线保留策略见 B5）。后续任务的后端决策仍见 B1–B6。 |
+| 下一位 AI 工具 | 进入任务 04：对接 `/api/channels` 统一发现与全部频道排序/封面/计数、按播客真实 tags 派生发现筛选标签、补独立搜索结果页与内联关键词带入，并修复频道详情同名失败重试。 |
 
 两阶段源码审计已完成。第一阶段核对页面，第二阶段对照服务端路由、服务层与两端实际调用。W/app.json 的 29 个页面中，**6 个主流程已实现、14 个部分实现、9 个未实现**。锁屏播放、音频互斥、账号权限和真实接口效果等跨页结果另外列为**待验证**。这些数字按页面主流程统计，不代表通过验收的比例。证据、Git 快照、路径缩写与完整矩阵见 [迁移规格](MIGRATION_SPEC.md)。
 
@@ -29,7 +29,7 @@
 |---|---|---|
 | 01 · 接口源码审计（已完成） | 固定 W、Android 客户端及当前 S 工作树 | 逐项列出处理器、调用方及 Android 适配要求；已确认共享评测日额、历史试用裁剪、资源 TTL、进度/通知别名与资料写入。线上样本留给模块联调 |
 | 02 · 接入只读订阅状态（DONE） | 依赖 01；沿用 AuthApi、AuthRepository、tokenFlow，使用 GET /api/user/subscription/status 驱动“我的”角色标识 | Debug 构建、200 条单测、真机 UI 边界测试（含管理员/自然到期/断网重试/退出回游客）及线上回前台刷新/换号已通过，用户确认结项。 |
-| 03 · 核实后台服务并补播放队列与续播 | 先实机复核现有链路；依赖 01 的进度/听时契约，专属用例另依赖 02/B1。落点 K/core/media、K/feature/player 及 K/Navigation.kt | 单集/路径均能查看队列、切上一集/下一集，切集后封面、字幕和上报一起切换。测暂停、拖动、播完、锁屏、耳机拔出、睡眠、重启、断网；以 PATCH 绝对秒和 POST 增量秒分别核对历史与听时；重复生命周期事件不得重复累计 |
+| 03 · 核实后台服务并补播放队列与续播（DONE） | 先实机复核现有链路；依赖 01 的进度/听时契约，专属用例另依赖 02/B1。落点 K/core/media、K/feature/player 及 K/Navigation.kt | 已完成后台服务 `MediaController` 接线与 `MediaMetadata`、单集/路径队列与上下集切换、切集字幕联动、本地续播缓存及进度/听时上报加固；213 条单测与 5 条真机仪器化测试通过，用户确认验收通过。 |
 | 04 · 对齐发现、频道与搜索 | 依赖 01 的频道/搜索契约。沿用 K/feature/discover，注册独立搜索目的地 | 发现与全部频道读同源排序、封面和计数；标签对应实际列表；内联关键词能带入全部结果页，进详情后可回；同名频道首次请求失败后点重试会重新请求 |
 | 05 · 补齐剧集详情、离线与文稿 | 依赖 01–03；专属字幕/PDF 等价验收需 B1 结论，离线保留策略见 B5。沿用 K/feature/player、content 仓库与“我的”离线容量入口；参考 W/utils/download-manager.js、W/components/{transcript-preview,ai-deep-dive} | 音频缓存有进度、并发去重、重试、离线命中、移除及容量展示；验证签名过期与磁盘不足。免费用户看版式预览，会员导出/打开 PDF。解读探测/生成、评论删除/举报及分享落地各有成功与失败反馈 |
 | 06 · 复习主 Tab 与句子数据闭环 | 依赖 01–02 的句子、配额和权限。组合现有 K/ui/main/MainScreen.kt、feature/vocabulary、feature/pronunciation；把精听/评测收藏动作接到同一数据源 | 第三 Tab 可切生词/句子/发音；生词原有筛选、四档复习继续可用。两处收藏同一句状态一致，支持标签、备注、筛选、删除，失败能回滚；句卡顺序/标签/SRS、总结重练及跨集原声回放可达 |

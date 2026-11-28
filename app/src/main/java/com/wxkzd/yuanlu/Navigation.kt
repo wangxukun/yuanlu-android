@@ -361,7 +361,10 @@ private fun AppNavHost(
                 onCyclePlaybackRate = shellViewModel::cyclePlaybackRate,
                 onToggleLoopMode = shellViewModel::toggleLoopMode,
                 onApplySleepConfig = shellViewModel::applySleepConfig,
-                onCancelSleepTimer = shellViewModel::cancelSleepTimer
+                onCancelSleepTimer = shellViewModel::cancelSleepTimer,
+                onSkipPrevious = { shellViewModel.skipToPrevious() },
+                onSkipNext = shellViewModel::skipToNext,
+                onSelectQueueIndex = shellViewModel::playQueueIndex
             )
         }
 

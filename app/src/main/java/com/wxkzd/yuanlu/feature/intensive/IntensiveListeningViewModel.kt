@@ -4,7 +4,9 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.auth.TokenStore
+import com.wxkzd.yuanlu.core.media.LocalProgressStore
 import com.wxkzd.yuanlu.core.media.LoopMode
+import com.wxkzd.yuanlu.core.media.PlaybackResumePolicy
 import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.media.PlayerState
 import com.wxkzd.yuanlu.core.network.Result
@@ -69,7 +71,8 @@ data class IntensiveUiState(
 class IntensiveListeningViewModel @Inject constructor(
     private val playerController: PlayerController,
     private val contentRepository: ContentRepository,
-    private val tokenStore: TokenStore
+    private val tokenStore: TokenStore,
+    private val localProgressStore: LocalProgressStore
 ) : ViewModel() {
 
     val playerState: StateFlow<PlayerState> = playerController.playerState
@@ -81,11 +84,12 @@ class IntensiveListeningViewModel @Inject constructor(
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
-    /** 当前播放位置对应的字幕下标（与剧集详情页同一套时间对齐口径） */
+    /** 当前播放位置对应的字幕下标（仅当播放器正在播本页剧集时匹配，避免切集瞬间错位高亮） */
     val activeSubtitleIndex: StateFlow<Int> = combine(
-        playerController.playerState.map { it.currentPosition },
-        _uiState.map { it.subtitles }
-    ) { positionMs, subs ->
+        playerController.playerState.map { it.currentEpisode?.episodeid to it.currentPosition },
+        _uiState.map { it.episode?.episodeid to it.subtitles }
+    ) { (activeId, positionMs), (loadedId, subs) ->
+        if (loadedId == null || activeId != loadedId) return@combine -1
         val positionSec = positionMs / 1000.0
         subs.indexOfFirst { positionSec >= it.start && positionSec <= it.end }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), -1)
@@ -108,6 +112,20 @@ class IntensiveListeningViewModel @Inject constructor(
     val wordSheet: StateFlow<WordSheetState?> get() = wordLookup.wordSheet
 
     init {
+        // 队列切集联动（全屏播放器上一集/下一集/播放列表/锁屏控制/自动连播）：
+        // 当前在播剧集变化时同步重载本页剧集与字幕，保证封面、字幕与上报一起切换。
+        viewModelScope.launch {
+            playerController.playerState
+                .map { it.currentEpisode?.episodeid }
+                .distinctUntilChanged()
+                .collect { activeId ->
+                    val currentLoaded = loadedEpisodeId
+                    if (currentLoaded != null && !activeId.isNullOrBlank() && activeId != currentLoaded) {
+                        load(activeId, playerController.playerState.value.currentPosition)
+                    }
+                }
+        }
+
         // 循环边界：单句循环锁定句；听写模式跟随显式 dictationIndex（对齐 Web loopTarget 逻辑）。
         // 到达 endTime 未通过校验 → seek 回 startTime 无限循环；viewModelScope 随页面销毁自动取消收集。
         viewModelScope.launch {
@@ -144,7 +162,8 @@ class IntensiveListeningViewModel @Inject constructor(
             return
         }
         loadedEpisodeId = episodeid
-        _uiState.update { IntensiveUiState(isLoading = true) }
+        val keepTranslation = _uiState.value.showTranslation
+        _uiState.update { IntensiveUiState(isLoading = true, showTranslation = keepTranslation) }
         viewModelScope.launch {
             val episode = when (val episodeResult = contentRepository.getEpisode(episodeid)) {
                 is Result.Success -> episodeResult.data
@@ -333,21 +352,20 @@ class IntensiveListeningViewModel @Inject constructor(
         if (playerState.value.currentEpisode?.episodeid == episode.episodeid) {
             playerController.setIntensiveMode(true)
         } else {
-            playerController.play(
-                episode = episode.copy(audioUrl = audioUrl),
-                startPositionMs = startPositionMs(episode, playbackPositionMs),
-                intensive = true
-            )
+            viewModelScope.launch {
+                val startMs = if (playbackPositionMs > 0L) {
+                    playbackPositionMs
+                } else {
+                    val accountKey = PlaybackResumePolicy.accountKeyFromToken(tokenStore.getToken())
+                    val local = localProgressStore.read(accountKey, episode.episodeid)
+                    PlaybackResumePolicy.resolveResumePositionMs(episode, local)
+                }
+                playerController.play(
+                    episode = episode.copy(audioUrl = audioUrl),
+                    startPositionMs = startMs,
+                    intensive = true
+                )
+            }
         }
-    }
-
-    /** 断点续播口径与剧集详情页一致：携带进度优先，为 0 时用服务端进度（跳过 <30s，接近结尾重播） */
-    private fun startPositionMs(episode: Episode, requested: Long): Long {
-        if (requested > 0) return requested
-        val progress = episode.progressSeconds
-        if (progress <= 30) return 0L
-        val duration = episode.duration
-        if (duration > 0 && progress >= duration - 15) return 0L
-        return progress * 1000L
     }
 }

@@ -35,7 +35,17 @@ object MediaModule {
     
     @Provides
     @Singleton
-    fun providePlayerController(exoPlayer: ExoPlayer): PlayerController {
-        return PlayerController(exoPlayer)
+    fun providePlayerController(
+        @ApplicationContext context: Context,
+        exoPlayer: ExoPlayer,
+        localProgressStore: LocalProgressStore,
+        tokenStore: com.wxkzd.yuanlu.core.auth.TokenStore
+    ): PlayerController {
+        return PlayerController(
+            exoPlayer = exoPlayer,
+            appContext = context,
+            localProgressCache = localProgressStore,
+            readToken = tokenStore::getToken
+        )
     }
 }

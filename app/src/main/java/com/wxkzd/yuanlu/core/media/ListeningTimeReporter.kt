@@ -37,7 +37,8 @@ class ListeningTimeReporter(
     private val scope: CoroutineScope,
     private val batchSeconds: Int = DEFAULT_BATCH_SECONDS
 ) {
-    private var loggedIn = false
+    private var currentToken: String? = null
+    private val loggedIn: Boolean get() = !currentToken.isNullOrBlank()
     private var started = false
 
     // 未上报的累计秒数（Web unsentSecondsRef 对应物）。
@@ -52,10 +53,22 @@ class ListeningTimeReporter(
         started = true
         Log.i(TAG, "启动：播放收听计时心跳（每满 ${batchSeconds}s 上报一批）")
         scope.launch {
-            tokenFlow.collect {
-                val next = !it.isNullOrEmpty()
-                if (next != loggedIn) Log.i(TAG, "登录态变更：loggedIn=$next")
-                loggedIn = next
+            tokenFlow.collect { raw ->
+                val nextToken = raw?.takeIf { it.isNotBlank() }
+                if (nextToken == currentToken) return@collect
+                val wasLoggedIn = loggedIn
+                currentToken = nextToken
+                Log.i(TAG, "会话变更：loggedIn=$loggedIn (prev=$wasLoggedIn)")
+                // 登出或换号：立即停表并丢弃上一账号未上报秒数，避免串号累计
+                if (wasLoggedIn) {
+                    stopTicker()
+                    val dropped = unsentSeconds.getAndSet(0)
+                    if (dropped > 0) {
+                        Log.w(TAG, "会话切换/登出丢弃上一账号未上报秒数：${dropped}s")
+                    }
+                }
+                // 新会话若正在播放，立即按当前播放态重新同步计时器
+                onState(playerState.value)
             }
         }
         scope.launch {
@@ -65,8 +78,8 @@ class ListeningTimeReporter(
 
     private fun onState(state: PlayerState) {
         if (state.isPlaying && loggedIn) {
-            // 播放中 progress 每 200ms 触发一次本回调，只在"未计时→计时"边界打日志
-            if (tickJob == null) {
+            // 播放中 progress 每 200ms 触发一次本回调，只在"未计时→计时"边界启动一次，防重复累计
+            if (tickJob?.isActive != true) {
                 Log.i(TAG, "▶ 开始累计收听秒数：episode=${state.currentEpisode?.episodeid}")
                 startTicker()
             }
