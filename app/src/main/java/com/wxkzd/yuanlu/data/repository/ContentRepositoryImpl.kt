@@ -37,16 +37,26 @@ import com.wxkzd.yuanlu.domain.model.VocabularyReviewOutcome
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import retrofit2.HttpException
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ContentRepositoryImpl @Inject constructor(
+class ContentRepositoryImpl internal constructor(
     private val api: ContentApi,
-    private val tokenStore: TokenStore
+    private val useridProvider: suspend () -> String?
 ) : ContentRepository {
+
+    @Inject
+    constructor(
+        api: ContentApi,
+        tokenStore: TokenStore
+    ) : this(api, tokenStore::getUserid)
 
     override suspend fun getLatestEpisodes(page: Int, pageSize: Int): Result<List<Episode>> =
         call { api.listEpisodes(page, pageSize).map { it.toDomain() } }
@@ -126,6 +136,161 @@ class ContentRepositoryImpl @Inject constructor(
 
     override suspend fun toggleCommentLike(commentid: Int): Result<Boolean> = call {
         api.likeComment(LikeCommentRequestDto(commentid)).liked
+    }
+
+    override suspend fun deleteComment(commentid: Int): Result<Unit> = callJsonError(
+        forbiddenFallback = "无权删除该评论"
+    ) {
+        val response = api.deleteComment(com.wxkzd.yuanlu.data.remote.dto.DeleteCommentRequestDto(commentid))
+        if (!response.success) {
+            throw IOException(response.error ?: response.message ?: "删除评论失败")
+        }
+    }
+
+    override suspend fun reportComment(
+        commentid: Int,
+        commentText: String,
+        reporterName: String?,
+        reportTime: String?,
+        commentAt: String?,
+        targetUrl: String?,
+        authorName: String?
+    ): Result<String> = callJsonError(
+        forbiddenFallback = "无权举报该评论"
+    ) {
+        val response = api.reportComment(
+            com.wxkzd.yuanlu.data.remote.dto.ReportCommentRequestDto(
+                commentId = commentid,
+                commentText = commentText,
+                reporterName = reporterName,
+                reportTime = reportTime,
+                commentAt = commentAt,
+                targetUrl = targetUrl,
+                authorName = authorName
+            )
+        )
+        if (!response.success) {
+            throw IOException(response.error ?: response.message ?: "提交举报失败")
+        }
+        response.message ?: "举报已提交"
+    }
+
+    override suspend fun getEpisodeDownloadUrl(episodeid: String): Result<String> = callJsonError(
+        forbiddenFallback = "音频离线下载仅对会员开放"
+    ) {
+        val response = api.episodeDownloadUrl(episodeid)
+        val url = response.downloadUrl?.takeIf { it.isNotBlank() }
+        if (!response.success || url == null) {
+            throw IOException(response.error ?: "获取下载链接失败")
+        }
+        url
+    }
+
+    override suspend fun getTranscriptPreview(episodeid: String): Result<com.wxkzd.yuanlu.domain.model.TranscriptPreview> =
+        callJsonError(forbiddenFallback = "请先登录后查看文稿预览") {
+            val response = api.transcriptPreview(episodeid)
+            val data = response.data
+            if (!response.success || data == null) {
+                throw IOException(response.error ?: "预览数据获取失败")
+            }
+            data.toDomain()
+        }
+
+    override suspend fun downloadTranscriptPdf(
+        episodeid: String,
+        format: String
+    ): Result<com.wxkzd.yuanlu.domain.model.TranscriptPdfFile> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.transcriptPdf(episodeid, format)
+            if (!response.isSuccessful) {
+                val rawError = response.errorBody()?.string()
+                val msg = extractJsonErrorMessage(rawError) ?: "文稿 PDF 导出失败（HTTP ${response.code()}）"
+                return@withContext Result.Error(response.code(), msg)
+            }
+            val contentType = response.headers()["Content-Type"].orEmpty()
+            val bytes = response.body()?.bytes()
+            if (bytes == null || bytes.isEmpty()) {
+                return@withContext Result.Error(500, "文稿 PDF 内容为空")
+            }
+            if (!contentType.contains("application/pdf", ignoreCase = true)) {
+                val msg = extractJsonErrorMessage(bytes.toString(Charsets.UTF_8)) ?: "文稿 PDF 格式无效"
+                return@withContext Result.Error(500, msg)
+            }
+            val fileName = parseContentDispositionFileName(response.headers()["Content-Disposition"])
+                ?: "episode-$episodeid-transcript.pdf"
+            Result.Success(com.wxkzd.yuanlu.domain.model.TranscriptPdfFile(bytes = bytes, fileName = fileName))
+        } catch (_: IOException) {
+            Result.NetworkError
+        } catch (e: Exception) {
+            Result.Error(600, e.message ?: "文稿 PDF 导出失败")
+        }
+    }
+
+    override suspend fun probeEpisodeDeepDive(episodeid: String): Result<Boolean> = callJsonError(
+        forbiddenFallback = "AI 精讲仅对会员开放"
+    ) {
+        val response = api.episodeDeepDive(episodeid = episodeid, probe = 1)
+        if (!response.success || response.data == null) {
+            throw IOException(response.message ?: response.error ?: "探测精讲状态失败")
+        }
+        response.data.cached
+    }
+
+    override suspend fun getEpisodeDeepDive(episodeid: String): Result<com.wxkzd.yuanlu.domain.model.DeepDiveResult> =
+        callJsonError(forbiddenFallback = "AI 精讲仅对会员开放") {
+            val response = api.episodeDeepDive(episodeid = episodeid, probe = null)
+            val result = response.toResultOrNull()
+            if (!response.success || result == null) {
+                throw IOException(response.message ?: response.error ?: "AI 精讲生成失败，请稍后重试")
+            }
+            result
+        }
+
+    /** 保留后端 JSON 错误文案（error/message），避免沿用通用 call() 里翻译配额的 403 硬编码提示 */
+    private suspend fun <T> callJsonError(
+        forbiddenFallback: String,
+        block: suspend () -> T
+    ): Result<T> = withContext(Dispatchers.IO) {
+        try {
+            Result.Success(block())
+        } catch (_: IOException) {
+            Result.NetworkError
+        } catch (e: HttpException) {
+            val raw = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+            val serverMsg = extractJsonErrorMessage(raw)
+            val fallback = when (e.code()) {
+                401 -> "请先登录"
+                403 -> forbiddenFallback
+                404 -> "目标内容不存在"
+                422 -> "内容暂不满足处理条件"
+                503 -> "服务暂时不可用，请稍后重试"
+                else -> "请求失败（${e.code()}）"
+            }
+            Result.Error(e.code(), serverMsg ?: fallback)
+        } catch (e: Exception) {
+            Log.w(TAG, "repository call failed: ${e.javaClass.simpleName}: ${e.message}")
+            Result.Error(600, e.message ?: "Unexpected error")
+        }
+    }
+
+    private fun extractJsonErrorMessage(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = Json.parseToJsonElement(raw).jsonObject
+            val err = (obj["error"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
+            val msg = (obj["message"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
+            err?.takeIf { it.isNotBlank() } ?: msg?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun parseContentDispositionFileName(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val utf8Match = Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(header)
+        if (utf8Match != null) {
+            return runCatching { java.net.URLDecoder.decode(utf8Match.groupValues[1].trim(), "UTF-8") }.getOrNull()
+        }
+        val plainMatch = Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(header)
+        return plainMatch?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
     }
 
     override suspend fun translate(text: String): Result<String> = call {
@@ -468,7 +633,7 @@ class ContentRepositoryImpl @Inject constructor(
             throw IOException(response.message ?: "路径详情加载失败")
         }
         // isOwner = 创建者与当前登录用户比对（对齐 Web selectedPath.userid === currentUserId）
-        val currentUserId = tokenStore.getUserid()
+        val currentUserId = useridProvider()
         data.toDomain(isOwner = !data.userid.isNullOrEmpty() && data.userid == currentUserId)
     }
 
@@ -538,7 +703,7 @@ class ContentRepositoryImpl @Inject constructor(
 
     /** 收藏三件套（find-unique/insert/delete）都以 userid 为请求参数，未登录统一拦截 */
     private suspend fun requireUserid(): String =
-        tokenStore.getUserid() ?: throw FavoriteUnauthorizedException()
+        useridProvider() ?: throw FavoriteUnauthorizedException()
 
     private suspend fun callFavoriteCheck(
         block: suspend (userid: String) -> FavoriteMutationDto

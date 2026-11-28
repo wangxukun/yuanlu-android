@@ -1,13 +1,16 @@
 package com.wxkzd.yuanlu.feature.intensive
 
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.auth.TokenStore
+import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
 import com.wxkzd.yuanlu.core.media.LocalProgressStore
 import com.wxkzd.yuanlu.core.media.LoopMode
 import com.wxkzd.yuanlu.core.media.PlaybackResumePolicy
 import com.wxkzd.yuanlu.core.media.PlayerController
+import java.io.File
 import com.wxkzd.yuanlu.core.media.PlayerState
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.Episode
@@ -72,7 +75,8 @@ class IntensiveListeningViewModel @Inject constructor(
     private val playerController: PlayerController,
     private val contentRepository: ContentRepository,
     private val tokenStore: TokenStore,
-    private val localProgressStore: LocalProgressStore
+    private val localProgressStore: LocalProgressStore,
+    private val downloadManager: EpisodeDownloadManager
 ) : ViewModel() {
 
     val playerState: StateFlow<PlayerState> = playerController.playerState
@@ -347,8 +351,11 @@ class IntensiveListeningViewModel @Inject constructor(
     private fun ensurePlayback(playbackPositionMs: Long) {
         val state = _uiState.value
         val episode = state.episode ?: return
-        val audioUrl = state.audioUrl
-        if (audioUrl.isNullOrBlank()) return // 游客/无权限：不起播，仅字幕预览
+        // 离线缓存优先命中（免签名、断网可播）
+        val localUri = downloadManager.getCachedFilePath(episode.episodeid)
+            ?.let { Uri.fromFile(File(it)).toString() }
+        val resolvedAudioUrl = localUri ?: state.audioUrl
+        if (resolvedAudioUrl.isNullOrBlank()) return // 游客/无权限：不起播，仅字幕预览
         if (playerState.value.currentEpisode?.episodeid == episode.episodeid) {
             playerController.setIntensiveMode(true)
         } else {
@@ -361,7 +368,7 @@ class IntensiveListeningViewModel @Inject constructor(
                     PlaybackResumePolicy.resolveResumePositionMs(episode, local)
                 }
                 playerController.play(
-                    episode = episode.copy(audioUrl = audioUrl),
+                    episode = episode.copy(audioUrl = resolvedAudioUrl),
                     startPositionMs = startMs,
                     intensive = true
                 )

@@ -192,15 +192,22 @@ private fun PodcastDetailContent(
             isFavoriteBusy = state.isFavoriteBusy,
             onFavorite = onToggleFavorite,
             onShare = {
+                val url = "https://www.wxkzd.com/podcast/${podcast.podcastid}"
                 val text = buildString {
                     append("播客「${podcast.title}」")
                     podcast.description?.take(60)?.takeIf { it.isNotBlank() }?.let { append("：$it…") }
+                    append("\n$url")
                 }
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, podcast.title)
                     putExtra(Intent.EXTRA_TEXT, text)
                 }
-                context.startActivity(Intent.createChooser(sendIntent, "分享播客"))
+                runCatching {
+                    context.startActivity(Intent.createChooser(sendIntent, "分享播客"))
+                }.onFailure {
+                    Toast.makeText(context, "未找到可用的分享应用", Toast.LENGTH_SHORT).show()
+                }
             }
         )
 

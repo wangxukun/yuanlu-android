@@ -23,13 +23,14 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -56,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
+import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
 import com.wxkzd.yuanlu.domain.model.UserProfile
 import com.wxkzd.yuanlu.theme.ThemeMode
 import com.wxkzd.yuanlu.ui.components.ShimmerBox
@@ -85,6 +87,7 @@ fun ProfileScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showClearCacheDialog by remember { mutableStateOf(false) }
 
     fun comingSoon(label: String) {
         scope.launch { snackbarHostState.showSnackbar("$label 即将上线") }
@@ -162,6 +165,26 @@ fun ProfileScreen(
                     if (isLoggedIn) {
                         MenuRow("消息通知", Icons.Filled.Notifications, MaterialTheme.colorScheme.primary) { comingSoon("消息通知") }
                     }
+                    val cacheUsage = uiState.offlineCacheUsage
+                    val cacheLabel = EpisodeDownloadManager.formatCacheSize(cacheUsage.bytes, cacheUsage.count)
+                    MenuRow(
+                        label = "离线缓存",
+                        icon = Icons.Filled.Download,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        trailing = {
+                            Text(
+                                text = cacheLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    ) {
+                        if (cacheUsage.count <= 0) {
+                            scope.launch { snackbarHostState.showSnackbar("暂无离线缓存") }
+                        } else {
+                            showClearCacheDialog = true
+                        }
+                    }
                     MenuRow("帮助与支持", Icons.AutoMirrored.Filled.HelpOutline, MaterialTheme.colorScheme.tertiary) { comingSoon("帮助与支持") }
                 }
 
@@ -202,6 +225,32 @@ fun ProfileScreen(
                 showThemeDialog = false
             },
             onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    if (showClearCacheDialog) {
+        val usage = uiState.offlineCacheUsage
+        val sizeText = EpisodeDownloadManager.formatCacheSize(usage.bytes, usage.count)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showClearCacheDialog = false },
+            title = { Text("清空离线缓存") },
+            text = { Text("将删除 ${usage.count} 集离线音频（约 $sizeText），删除后可重新下载。") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        viewModel.clearOfflineCache()
+                        showClearCacheDialog = false
+                        scope.launch { snackbarHostState.showSnackbar("已清空离线缓存") }
+                    }
+                ) {
+                    Text("清空", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showClearCacheDialog = false }) {
+                    Text("取消")
+                }
+            }
         )
     }
 }

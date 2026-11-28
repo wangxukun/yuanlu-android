@@ -28,15 +28,31 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- deep link：yuanlu://speech?episodeId=&subtitleId= 直达语音评测指定句；
-                 yuanlu://intensive?episodeId=&positionMs= 直达精听页 -->
+            <!-- deep link：yuanlu://speech、yuanlu://intensive、yuanlu://episode、yuanlu://podcast -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="yuanlu" />
             </intent-filter>
+            <!-- 分享落地 Web 链接：https://www.wxkzd.com/episode/{id}、/podcast/{id} -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.wxkzd.com" android:pathPrefix="/episode/" />
+                <data android:scheme="https" android:host="www.wxkzd.com" android:pathPrefix="/podcast/" />
+            </intent-filter>
         </activity>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
             <service
             android:name=".core.media.PlaybackService"
             android:foregroundServiceType="mediaPlayback"

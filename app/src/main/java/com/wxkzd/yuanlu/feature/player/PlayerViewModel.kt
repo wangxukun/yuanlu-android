@@ -1,15 +1,24 @@
 package com.wxkzd.yuanlu.feature.player
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.wxkzd.yuanlu.core.auth.Permissions
 import com.wxkzd.yuanlu.core.auth.TokenStore
+import com.wxkzd.yuanlu.core.media.DownloadOutcome
+import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
+import com.wxkzd.yuanlu.core.media.EpisodeDownloadState
 import com.wxkzd.yuanlu.core.media.LocalProgressStore
 import com.wxkzd.yuanlu.core.media.PlaybackResumePolicy
 import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.Comment
+import com.wxkzd.yuanlu.domain.model.DeepDiveContent
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.Subtitle
+import com.wxkzd.yuanlu.domain.model.TranscriptPdfFile
+import com.wxkzd.yuanlu.domain.model.TranscriptPreview
+import com.wxkzd.yuanlu.domain.repository.AuthRepository
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
 import com.wxkzd.yuanlu.feature.favorites.FavoriteCenter
 import com.wxkzd.yuanlu.ui.components.isLoadableCoverUrl
@@ -17,11 +26,24 @@ import com.wxkzd.yuanlu.ui.components.resolveEpisodeCoverUrl
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import javax.inject.Inject
 
+enum class PdfExportMode { OPEN, SAVE }
+
+data class PendingPdfExport(
+    val file: TranscriptPdfFile,
+    val mode: PdfExportMode
+)
+
 /**
- * 剧集详情页 UI 状态（对齐 Web 端 episode/[id] 页面能力）：
- * 头部播放/翻译、互动评论、相关剧集、文稿（字幕）弹层。
+ * 剧集详情页 UI 状态（对齐 Web 端 episode/[id] 与小程序 pages/episode/episode 全部能力）：
+ * 头部播放/翻译、离线音频缓存、免费文稿预览/会员 PDF 导出、AI 精讲本集、
+ * 互动评论（发布/回复/点赞/删除/举报）、相关剧集与分享落地。
  */
 data class EpisodeDetailUiState(
     val isLoading: Boolean = true,
@@ -30,24 +52,40 @@ data class EpisodeDetailUiState(
     /** 登录后签发的音频直链；null 表示需登录（字幕仅 3 分钟预览） */
     val audioUrl: String? = null,
     val isLoggedIn: Boolean = false,
+    val currentUserId: String? = null,
+    /** 权威订阅校正后的有效角色（缺省回退 JWT 静态角色） */
+    val userRole: String? = null,
+    // 离线音频缓存状态
+    val downloadState: EpisodeDownloadState = EpisodeDownloadState.NotDownloaded,
     // 标题/简介翻译（有道，需登录）
     val translatedTitle: String? = null,
     val isTranslatingTitle: Boolean = false,
     val translatedDesc: String? = null,
     val isTranslatingDesc: Boolean = false,
+    // AI 精讲本集（PRO 专属，探测缓存→按需生成→四分类过滤与测验）
+    val deepDiveContent: DeepDiveContent? = null,
+    val isDeepDiveOpen: Boolean = false,
+    val isDeepDiveLoading: Boolean = false,
+    val isDeepDiveGenerating: Boolean = false,
+    val deepDiveError: String? = null,
+    val deepDiveFilter: String = "all",
+    val deepDiveQuizAnswers: Map<Int, Int> = emptyMap(),
     // 互动讨论
     val comments: List<Comment> = emptyList(),
     val isLoadingComments: Boolean = true,
     val isSubmittingComment: Boolean = false,
     // 相关剧集（同播客，最多 5 条）
     val relatedEpisodes: List<Episode> = emptyList(),
-    // 从 JWT 解出的用户角色（USER | PREMIUM | ADMIN）；专属剧集对非会员展示锁图标用
-    val userRole: String? = null,
-    // 文稿（双语字幕）弹层
+    // 文稿弹层（在线字幕 / 免费版式预览 / 会员 PDF 导出选项）
     val isTranscriptOpen: Boolean = false,
-    // 收藏态（全局 FavoriteCenter 驱动：列表页取消收藏后返回本页同步空心）
+    val isTranscriptPreviewOpen: Boolean = false,
+    val transcriptPreview: TranscriptPreview? = null,
+    val isTranscriptPreviewLoading: Boolean = false,
+    val transcriptPreviewError: String? = null,
+    val isTranscriptMemberSheetOpen: Boolean = false,
+    val isExportingPdf: Boolean = false,
+    // 收藏态（全局 FavoriteCenter 驱动）
     val isFavorited: Boolean = false,
-    // 收藏请求在途（对齐 Web isLoadingFavorite）
     val isFavoriteBusy: Boolean = false
 )
 
@@ -55,9 +93,11 @@ data class EpisodeDetailUiState(
 class PlayerViewModel @Inject constructor(
     private val playerController: PlayerController,
     private val contentRepository: ContentRepository,
+    private val authRepository: AuthRepository,
     private val tokenStore: TokenStore,
     private val favoriteCenter: FavoriteCenter,
-    private val localProgressStore: LocalProgressStore
+    private val localProgressStore: LocalProgressStore,
+    private val downloadManager: EpisodeDownloadManager
 ) : ViewModel() {
 
     val playerState = playerController.playerState
@@ -71,6 +111,10 @@ class PlayerViewModel @Inject constructor(
     /** 一次性提示（Toast），消费后置空 */
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
+
+    /** 待执行的 PDF 打开/导出动作，UI 消费后置空 */
+    private val _pendingPdfExport = MutableStateFlow<PendingPdfExport?>(null)
+    val pendingPdfExport: StateFlow<PendingPdfExport?> = _pendingPdfExport.asStateFlow()
 
     val isLoggedIn: StateFlow<Boolean> = tokenStore.tokenFlow
         .map { !it.isNullOrEmpty() }
@@ -91,20 +135,39 @@ class PlayerViewModel @Inject constructor(
 
     private var loadedEpisodeId: String? = null
     private var favoriteKey: FavoriteCenter.Key? = null
+    private var jwtRole: String? = null
+    private var authoritativeRole: String? = null
 
     init {
-        // 登录态与角色变化同步进详情状态（评论表单/专属剧集锁图标等据此切换）
         viewModelScope.launch {
             isLoggedIn.collect { logged ->
                 _uiState.update { it.copy(isLoggedIn = logged) }
+                if (logged) {
+                    refreshSubscriptionRole()
+                } else {
+                    authoritativeRole = null
+                    _uiState.update { it.copy(userRole = null, currentUserId = null) }
+                }
             }
         }
         viewModelScope.launch {
             tokenStore.roleFlow.collect { role ->
-                _uiState.update { it.copy(userRole = role) }
+                jwtRole = role
+                _uiState.update { it.copy(userRole = authoritativeRole ?: role) }
             }
         }
-        // 全局收藏中心驱动：任意页面（收藏列表/播客详情）变更后本页图标同步翻转
+        viewModelScope.launch {
+            tokenStore.useridFlow.collect { userid ->
+                _uiState.update { it.copy(currentUserId = userid) }
+            }
+        }
+        viewModelScope.launch {
+            downloadManager.states.collect { map ->
+                val epId = loadedEpisodeId ?: return@collect
+                val dlState = map[epId] ?: EpisodeDownloadState.NotDownloaded
+                _uiState.update { it.copy(downloadState = dlState) }
+            }
+        }
         viewModelScope.launch {
             favoriteCenter.states.collect { table ->
                 val key = favoriteKey ?: return@collect
@@ -124,22 +187,49 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private fun refreshSubscriptionRole() {
+        viewModelScope.launch {
+            when (val res = authRepository.getSubscriptionStatus()) {
+                is Result.Success -> {
+                    authoritativeRole = res.data.role
+                    _uiState.update { it.copy(userRole = res.data.role) }
+                    downloadManager.onEntitlementEvaluated(Permissions.isMember(res.data.role))
+                }
+                is Result.Error -> {
+                    if (res.code == 401 || res.code == 403 || res.code == 404) {
+                        authoritativeRole = null
+                        if (res.code == 401 || res.code == 403) {
+                            downloadManager.onEntitlementEvaluated(false)
+                        }
+                    }
+                }
+                Result.NetworkError -> Unit
+            }
+        }
+    }
+
     /**
      * Nav3 entry 不做 SavedStateHandle 参数注入，由路由层在 LaunchedEffect 中调用；
      * 同一剧集重复调用幂等。进入页面不自动播放（对齐 Web），点"开始精听"才起播。
      */
-    fun load(episodeid: String) {
-        if (loadedEpisodeId == episodeid) return
+    fun load(episodeid: String, force: Boolean = false) {
+        if (!force && loadedEpisodeId == episodeid && _uiState.value.episode != null) return
         loadedEpisodeId = episodeid
-        // 重置加载态时保留登录态/角色，避免 auth Flow 已发射过、登录用户被误判为游客
+        val initialDownloadState = downloadManager.stateOf(episodeid)
         _uiState.update {
             EpisodeDetailUiState(
                 isLoading = true,
                 isLoggedIn = it.isLoggedIn,
-                userRole = it.userRole
+                currentUserId = it.currentUserId,
+                userRole = authoritativeRole ?: jwtRole ?: it.userRole,
+                downloadState = initialDownloadState
             )
         }
         _subtitles.value = emptyList()
+
+        if (_uiState.value.isLoggedIn) {
+            refreshSubscriptionRole()
+        }
 
         viewModelScope.launch {
             val episode = when (val episodeResult = contentRepository.getEpisode(episodeid)) {
@@ -154,7 +244,6 @@ class PlayerViewModel @Inject constructor(
                 }
             }
 
-            // 字幕接口一次性给出归一化字幕与登录后签发的音频直链；失败不阻断详情页
             var audioUrl: String? = null
             when (val subtitlesResult = contentRepository.getSubtitles(episodeid)) {
                 is Result.Success -> {
@@ -164,8 +253,7 @@ class PlayerViewModel @Inject constructor(
                 is Result.Error -> _toast.value = subtitlesResult.message
                 Result.NetworkError -> _toast.value = "字幕加载失败，请检查网络"
             }
-            // 收藏态初值：episode detail 的 userState.isFavorited 走 authWithMobile（Bearer 可靠），
-            // 全局中心已有更新值时优先（列表页/其他页面刚变更过）
+
             val key = FavoriteCenter.Key(FavoriteCenter.Target.EPISODE, episodeid)
             favoriteKey = key
             val initialFavorite = favoriteCenter.knownState(key) ?: episode.isFavorited
@@ -175,15 +263,11 @@ class PlayerViewModel @Inject constructor(
                     isLoading = false,
                     episode = episode,
                     audioUrl = audioUrl,
-                    isFavorited = initialFavorite
+                    isFavorited = initialFavorite,
+                    downloadState = downloadManager.stateOf(episodeid)
                 )
             }
 
-            // 播客详情：detail 接口的 coverUrl 未签名（Web 端在服务端重签），Android 在此替换。
-            // 用本接口而非 list-by-podcastid 分页：后者首页仅 100 条，更早的剧集（本播客
-            // 2023-05-03 及之前）取不到签名封面，会拿未签名 URL 加载 403 而空白；
-            // 这里一次拿到全量剧集签名封面做主封面，同时把播客签名封面挂到 coverFallbackUrl
-            // 供加载期逐级回退（如剧集封面是 AVIF、低版本 Android 解码失败时降级到专辑封面）
             episode.podcastid?.let { podcastid ->
                 launch {
                     when (val detail = contentRepository.getPodcastDetail(podcastid)) {
@@ -217,7 +301,6 @@ class PlayerViewModel @Inject constructor(
                                     relatedEpisodes = related
                                 )
                             }
-                            // 若用户先点击播放、播客相关集随后返回，则无打断追加队列尾部
                             playerController.updateQueueTail(episodeid, related)
                         }
                         else -> Unit
@@ -225,7 +308,6 @@ class PlayerViewModel @Inject constructor(
                 }
             }
 
-            // 评论
             launch {
                 when (val comments = contentRepository.getComments(episodeid)) {
                     is Result.Success -> _uiState.update { it.copy(comments = comments.data, isLoadingComments = false) }
@@ -237,10 +319,10 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun retry() {
-        loadedEpisodeId?.let { load(it) }
+        loadedEpisodeId?.let { load(it, force = true) }
     }
 
-    /** 收藏/取消收藏：乐观翻转由 FavoriteCenter 统一处理并广播（对齐 Web handleToggleFavorite） */
+    /** 收藏/取消收藏：乐观翻转由 FavoriteCenter 统一处理并广播 */
     fun toggleFavorite() {
         loadedEpisodeId?.let { favoriteCenter.toggleEpisode(it) }
     }
@@ -249,22 +331,54 @@ class PlayerViewModel @Inject constructor(
         _toast.value = null
     }
 
-    /**
-     * 封面/播放键/开始精听共用：当前剧集在播则暂停，否则断点续播起播。
-     * [intensive] = true 时以精听模式起播（PlayerState 带精听标记，迷你条/全屏播放器显示指示器）。
-     */
+    fun consumePendingPdfExport() {
+        _pendingPdfExport.value = null
+    }
+
+    // ---------- 离线音频缓存 ----------
+
+    fun hasOfflineAudio(episodeid: String): Boolean =
+        downloadManager.getCachedFilePath(episodeid) != null
+
+    /** 下载离线音频（会员能力；并发去重/进度/重试/签名过期重签/磁盘不足由管理器处理） */
+    fun downloadAudio() {
+        val ep = _uiState.value.episode ?: return
+        viewModelScope.launch {
+            when (val outcome = downloadManager.download(ep.episodeid, ep.title)) {
+                is DownloadOutcome.Success -> _toast.value = "离线音频已缓存"
+                is DownloadOutcome.Failure -> _toast.value = outcome.message
+            }
+        }
+    }
+
+    /** 移除本集离线音频缓存 */
+    fun removeDownloadedAudio() {
+        val epId = _uiState.value.episode?.episodeid ?: return
+        if (downloadManager.remove(epId)) {
+            _toast.value = "已移除离线缓存"
+        }
+    }
+
+    // ---------- 播放与队列（离线缓存优先命中） ----------
+
     fun togglePlayback(intensive: Boolean = false) {
         val state = _uiState.value
         val episode = state.episode ?: return
-        val audioUrl = state.audioUrl
-        if (audioUrl.isNullOrBlank()) return // 未登录：由 UI 层引导登录
+        val localUri = downloadManager.getCachedFilePath(episode.episodeid)
+            ?.let { Uri.fromFile(File(it)).toString() }
+        val resolvedAudioUrl = localUri ?: state.audioUrl
+        if (resolvedAudioUrl.isNullOrBlank()) return
         if (playerState.value.currentEpisode?.episodeid == episode.episodeid) {
             if (intensive) playerController.setIntensiveMode(true)
             playerController.togglePlayPause()
         } else {
-            val current = episode.copy(audioUrl = audioUrl)
-            val queue = listOf(current) + state.relatedEpisodes.filter {
-                it.episodeid != current.episodeid && !it.audioUrl.isNullOrBlank()
+            val current = episode.copy(audioUrl = resolvedAudioUrl)
+            val queue = listOf(current) + state.relatedEpisodes.mapNotNull { rel ->
+                if (rel.episodeid == current.episodeid) return@mapNotNull null
+                val cachedRel = downloadManager.getCachedFilePath(rel.episodeid)
+                    ?.let { Uri.fromFile(File(it)).toString() }
+                val relUrl = cachedRel ?: rel.audioUrl
+                if (relUrl.isNullOrBlank()) null else rel.copy(audioUrl = relUrl)
             }
             viewModelScope.launch {
                 val accountKey = PlaybackResumePolicy.accountKeyFromToken(tokenStore.getToken())
@@ -281,24 +395,242 @@ class PlayerViewModel @Inject constructor(
     }
 
     /**
-     * 开始精听：起播并进入精听模式——全局底部弹出迷你播放条（含精听指示器），
-     * 由迷你条 → 全屏播放器 → 精听按钮逐级进入精听页。
-     * 无音频直链（游客/无权限）时退回打开文稿弹层做 3 分钟字幕预览。
+     * 开始精听：离线缓存优先命中，否则用在线音频直链起播；
+     * 无可用音频（游客/无权限）时退回打开在线字幕弹层。
      */
     fun startIntensiveListening() {
-        if (_uiState.value.audioUrl.isNullOrBlank()) {
+        val episode = _uiState.value.episode
+        val hasLocal = episode != null && downloadManager.getCachedFilePath(episode.episodeid) != null
+        if (!hasLocal && _uiState.value.audioUrl.isNullOrBlank()) {
             _uiState.update { it.copy(isTranscriptOpen = true) }
         } else {
             togglePlayback(intensive = true)
         }
     }
 
+    /** 将相关剧集加入当前播放列表（无在播时直接起播） */
+    fun addRelatedToQueue(related: Episode) {
+        val cachedUri = downloadManager.getCachedFilePath(related.episodeid)
+            ?.let { Uri.fromFile(File(it)).toString() }
+        val audio = cachedUri ?: related.audioUrl
+        if (audio.isNullOrBlank()) {
+            _toast.value = "该剧集暂无法直接加入队列，请进入详情播放"
+            return
+        }
+        val playable = related.copy(audioUrl = audio)
+        val currentId = playerState.value.currentEpisode?.episodeid
+        if (currentId == null) {
+            playerController.play(playable, startPositionMs = PlaybackResumePolicy.resolveResumePositionMs(playable))
+            _toast.value = "已开始播放"
+        } else {
+            playerController.updateQueueTail(currentId, listOf(playable))
+            _toast.value = "已加入播放列表"
+        }
+    }
+
+    // ---------- 文稿：免费版式预览 vs 会员导出/打开 PDF ----------
+
+    fun openTranscriptEntry() {
+        val state = _uiState.value
+        if (!state.isLoggedIn) {
+            _toast.value = "请先登录后查看文稿"
+            return
+        }
+        if (Permissions.isMember(state.userRole)) {
+            _uiState.update { it.copy(isTranscriptMemberSheetOpen = true) }
+        } else {
+            openTranscriptPreview()
+        }
+    }
+
+    fun openTranscriptPreview() {
+        val epId = loadedEpisodeId ?: return
+        _uiState.update {
+            it.copy(
+                isTranscriptPreviewOpen = true,
+                isTranscriptPreviewLoading = true,
+                transcriptPreviewError = null
+            )
+        }
+        viewModelScope.launch {
+            when (val res = contentRepository.getTranscriptPreview(epId)) {
+                is Result.Success -> _uiState.update {
+                    it.copy(
+                        isTranscriptPreviewLoading = false,
+                        transcriptPreview = res.data,
+                        transcriptPreviewError = null
+                    )
+                }
+                is Result.Error -> _uiState.update {
+                    it.copy(isTranscriptPreviewLoading = false, transcriptPreviewError = res.message)
+                }
+                Result.NetworkError -> _uiState.update {
+                    it.copy(isTranscriptPreviewLoading = false, transcriptPreviewError = "网络连接失败")
+                }
+            }
+        }
+    }
+
+    fun exportTranscriptPdf(mode: PdfExportMode, format: String = "A5") {
+        val epId = loadedEpisodeId ?: return
+        if (_uiState.value.isExportingPdf) return
+        _uiState.update { it.copy(isExportingPdf = true) }
+        viewModelScope.launch {
+            when (val res = contentRepository.downloadTranscriptPdf(epId, format)) {
+                is Result.Success -> {
+                    _uiState.update {
+                        it.copy(isExportingPdf = false, isTranscriptMemberSheetOpen = false)
+                    }
+                    _pendingPdfExport.value = PendingPdfExport(res.data, mode)
+                }
+                is Result.Error -> {
+                    _uiState.update { it.copy(isExportingPdf = false) }
+                    if (res.code == 403) {
+                        // 会员过期缝隙：自动降级到文稿预览弹层
+                        _uiState.update { it.copy(isTranscriptMemberSheetOpen = false) }
+                        _toast.value = "文稿 PDF 导出仅对会员开放"
+                        openTranscriptPreview()
+                    } else {
+                        _toast.value = res.message
+                    }
+                }
+                Result.NetworkError -> {
+                    _uiState.update { it.copy(isExportingPdf = false) }
+                    _toast.value = "网络连接失败，PDF 导出失败"
+                }
+            }
+        }
+    }
+
     fun setTranscriptOpen(open: Boolean) {
-        _uiState.update { it.copy(isTranscriptOpen = open) }
+        _uiState.update {
+            it.copy(
+                isTranscriptOpen = open,
+                isTranscriptPreviewOpen = if (open) false else it.isTranscriptPreviewOpen,
+                isTranscriptMemberSheetOpen = if (open) false else it.isTranscriptMemberSheetOpen
+            )
+        }
+    }
+
+    fun setTranscriptPreviewOpen(open: Boolean) {
+        _uiState.update { it.copy(isTranscriptPreviewOpen = open) }
+    }
+
+    fun setTranscriptMemberSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(isTranscriptMemberSheetOpen = open) }
     }
 
     fun seekToSubtitle(subtitle: Subtitle) {
         playerController.seekTo((subtitle.start * 1000).toLong())
+    }
+
+    // ---------- AI 精讲本集（探测缓存 → 生成/展开 → 过滤与测验） ----------
+
+    fun onDeepDiveHeaderClick() {
+        val state = _uiState.value
+        if (!state.isLoggedIn) {
+            _toast.value = "AI 精讲仅对会员开放，请先登录"
+            return
+        }
+        if (!Permissions.isMember(state.userRole)) {
+            _toast.value = "AI 精讲仅对会员开放，升级会员即可解锁"
+            return
+        }
+        if (state.deepDiveContent != null) {
+            _uiState.update { it.copy(isDeepDiveOpen = !it.isDeepDiveOpen) }
+            return
+        }
+        loadDeepDive()
+    }
+
+    fun onDeepDiveChipClick(chipKey: String) {
+        val state = _uiState.value
+        if (state.deepDiveContent == null) {
+            onDeepDiveHeaderClick()
+            return
+        }
+        val nextFilter = if (state.deepDiveFilter == chipKey) "all" else chipKey
+        _uiState.update { it.copy(deepDiveFilter = nextFilter, isDeepDiveOpen = true) }
+    }
+
+    fun loadDeepDive() {
+        val epId = loadedEpisodeId ?: return
+        if (_uiState.value.isDeepDiveLoading) return
+        _uiState.update {
+            it.copy(isDeepDiveLoading = true, isDeepDiveGenerating = false, deepDiveError = null)
+        }
+        viewModelScope.launch {
+            var cached = false
+            when (val probe = contentRepository.probeEpisodeDeepDive(epId)) {
+                is Result.Success -> cached = probe.data
+                is Result.Error -> {
+                    if (probe.code == 403) {
+                        _uiState.update {
+                            it.copy(
+                                isDeepDiveLoading = false,
+                                isDeepDiveGenerating = false,
+                                deepDiveError = null
+                            )
+                        }
+                        _toast.value = "AI 精讲仅对会员开放，升级会员即可解锁"
+                        return@launch
+                    }
+                    // 探测失败不阻断，交由主接口统一返回错误口径
+                }
+                Result.NetworkError -> Unit
+            }
+
+            _uiState.update { it.copy(isDeepDiveGenerating = !cached) }
+
+            when (val res = contentRepository.getEpisodeDeepDive(epId)) {
+                is Result.Success -> _uiState.update {
+                    it.copy(
+                        deepDiveContent = res.data.content,
+                        isDeepDiveOpen = true,
+                        isDeepDiveLoading = false,
+                        isDeepDiveGenerating = false,
+                        deepDiveError = null,
+                        deepDiveFilter = "all",
+                        deepDiveQuizAnswers = emptyMap()
+                    )
+                }
+                is Result.Error -> {
+                    val msg = when (res.code) {
+                        403 -> "AI 精讲仅对会员开放，升级会员即可解锁"
+                        422 -> "本集暂无字幕，无法生成 AI 精讲"
+                        404 -> "未找到对应剧集"
+                        503 -> "AI 服务暂时不可用，请稍后重试"
+                        else -> res.message
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isDeepDiveLoading = false,
+                            isDeepDiveGenerating = false,
+                            deepDiveError = if (res.code == 403) null else msg
+                        )
+                    }
+                    _toast.value = msg
+                }
+                Result.NetworkError -> {
+                    val msg = "网络连接失败，AI 精讲加载失败"
+                    _uiState.update {
+                        it.copy(
+                            isDeepDiveLoading = false,
+                            isDeepDiveGenerating = false,
+                            deepDiveError = msg
+                        )
+                    }
+                    _toast.value = msg
+                }
+            }
+        }
+    }
+
+    fun pickDeepDiveQuizOption(questionIndex: Int, optionIndex: Int) {
+        _uiState.update { state ->
+            if (questionIndex in state.deepDiveQuizAnswers) state
+            else state.copy(deepDiveQuizAnswers = state.deepDiveQuizAnswers + (questionIndex to optionIndex))
+        }
     }
 
     // ---------- 翻译（标题/简介共用一套逻辑） ----------
@@ -320,7 +652,6 @@ class PlayerViewModel @Inject constructor(
             TranslateTarget.DESCRIPTION -> state.isTranslatingDesc to state.translatedDesc
         }
         if (busy) return
-        // 已有译文再点一次 = 收起译文
         if (!current.isNullOrEmpty()) {
             _uiState.update {
                 when (target) {
@@ -356,7 +687,7 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    // ---------- 评论 ----------
+    // ---------- 评论（发布 / 回复 / 点赞 / 删除 / 举报） ----------
 
     fun submitComment(content: String, parentId: Int? = null) {
         val episodeid = loadedEpisodeId ?: return
@@ -418,10 +749,58 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 断点续播：跳过开头 30s 内的进度，接近结尾或已完播从头播 */
-    private fun resumePositionMs(episode: Episode): Long =
-        PlaybackResumePolicy.resolveResumePositionMs(episode)
+    /** 删除评论（作者或管理员）：成功后从评论树移除，失败提示错误 */
+    fun deleteComment(commentid: Int) {
+        viewModelScope.launch {
+            when (val res = contentRepository.deleteComment(commentid)) {
+                is Result.Success -> {
+                    _uiState.update { state ->
+                        state.copy(comments = removeCommentFromTree(state.comments, commentid))
+                    }
+                    _toast.value = "评论已删除"
+                }
+                is Result.Error -> _toast.value = res.message
+                Result.NetworkError -> _toast.value = "网络错误，删除评论失败"
+            }
+        }
+    }
+
+    /** 举报评论（公开可用）：携带目标页 URL、作者与时间，区分成功/失败反馈 */
+    fun reportComment(comment: Comment) {
+        val epId = loadedEpisodeId ?: return
+        viewModelScope.launch {
+            val claims = tokenStore.getSessionClaims()
+            val reporter = claims.nickname?.takeIf { it.isNotBlank() }
+                ?: claims.email?.takeIf { it.isNotBlank() }
+                ?: "未登录游客"
+            val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date())
+            val result = contentRepository.reportComment(
+                commentid = comment.commentid,
+                commentText = comment.text,
+                reporterName = reporter,
+                reportTime = nowIso,
+                commentAt = comment.commentAt ?: "",
+                targetUrl = "https://www.wxkzd.com/episode/$epId",
+                authorName = comment.nickname ?: "远路学友"
+            )
+            when (result) {
+                is Result.Success -> _toast.value = result.data
+                is Result.Error -> _toast.value = result.message
+                Result.NetworkError -> _toast.value = "网络错误，提交举报失败"
+            }
+        }
+    }
 }
+
+/** 递归从评论树删除指定 commentid（级联移出其子回复） */
+internal fun removeCommentFromTree(comments: List<Comment>, targetId: Int): List<Comment> =
+    comments.mapNotNull { c ->
+        if (c.commentid == targetId) null
+        else if (c.replies.isEmpty()) c
+        else c.copy(replies = removeCommentFromTree(c.replies, targetId))
+    }
 
 /** 递归更新树中目标评论的点赞态（乐观翻转或以服务端结果为准） */
 private fun Comment.mapLike(commentid: Int, liked: Boolean? = null, optimistic: Boolean = false): Comment {

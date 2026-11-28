@@ -31,6 +31,19 @@ object NetworkModule {
     fun provideOkHttpClient(authInterceptor: AuthInterceptor): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .addInterceptor(authInterceptor)
+            // AI 精讲首次生成（30-60s）与双语 A5 PDF 渲染耗时较长，定向放宽读超时
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val path = request.url.encodedPath
+                val adjustedChain = when {
+                    path.endsWith("/api/episode/deep-dive") ->
+                        chain.withReadTimeout(120, TimeUnit.SECONDS)
+                    path.endsWith("/api/episode/transcript-pdf") ->
+                        chain.withReadTimeout(90, TimeUnit.SECONDS)
+                    else -> chain
+                }
+                adjustedChain.proceed(request)
+            }
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

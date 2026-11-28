@@ -49,6 +49,27 @@ data class LikeCommentRequestDto(val commentId: Int)
 data class LikeCommentResponseDto(val liked: Boolean = false)
 
 @Serializable
+data class DeleteCommentRequestDto(val commentId: Int)
+
+@Serializable
+data class CommentActionResponseDto(
+    val success: Boolean = false,
+    val message: String? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class ReportCommentRequestDto(
+    val commentId: Int,
+    val commentText: String,
+    val reporterName: String? = null,
+    val reportTime: String? = null,
+    val commentAt: String? = null,
+    val targetUrl: String? = null,
+    val authorName: String? = null
+)
+
+@Serializable
 data class TranslateRequestDto(val word: String)
 
 /** /api/dictionary/youdao 响应：definition 为多段译文以 "; " 拼接 */

@@ -96,6 +96,63 @@ data class SubtitleBundle(
     val audioUrl: String?
 )
 
+/** 免费用户文稿版式预览（GET /api/episode/transcript-preview，最多前 5 句） */
+data class TranscriptPreviewLine(
+    val textEn: String,
+    val textCn: String? = null
+)
+
+data class TranscriptPreview(
+    val podcastTitle: String,
+    val episodeTitle: String,
+    val coverUrl: String? = null,
+    val subtitles: List<TranscriptPreviewLine> = emptyList(),
+    val totalSubtitles: Int = 0
+)
+
+/** 会员文稿 PDF 二进制（GET /api/episode/transcript-pdf） */
+data class TranscriptPdfFile(
+    val bytes: ByteArray,
+    val fileName: String
+)
+
+/** AI 剧集精讲内容（GET /api/episode/deep-dive） */
+data class DeepDiveVocabularyItem(
+    val word: String,
+    val phonetic: String? = null,
+    val meaning: String,
+    val reason: String? = null
+)
+
+data class DeepDiveSentenceItem(
+    val text: String,
+    val analysis: String
+)
+
+data class DeepDiveShadowingItem(
+    val text: String,
+    val reason: String? = null
+)
+
+data class DeepDiveQuizItem(
+    val question: String,
+    val options: List<String> = emptyList(),
+    val answer: Int = 0,
+    val explanation: String? = null
+)
+
+data class DeepDiveContent(
+    val vocabulary: List<DeepDiveVocabularyItem> = emptyList(),
+    val sentences: List<DeepDiveSentenceItem> = emptyList(),
+    val shadowing: List<DeepDiveShadowingItem> = emptyList(),
+    val quiz: List<DeepDiveQuizItem> = emptyList()
+)
+
+data class DeepDiveResult(
+    val content: DeepDiveContent,
+    val cached: Boolean
+)
+
 // ---------- 词典与生词（对齐 GET /api/dict/{word} 与 /api/vocabulary/*） ----------
 
 /** 词性与释义 */

@@ -255,16 +255,16 @@ W 路径在 `pages/library/paths/{index,detail}.js`；通知在 `utils/api/notif
 | `POST /api/wxpay/order` · [后端](../../yuanlu/app/api/wxpay/order/route.ts) · [小程序](../../yuanlu-weapp-traditional/utils/wxpay.js) | 登录 + 已建立微信支付身份 | JSON：planKey,buyQuantity(1..99) | E({outTradeNo,signData,paySig,signature})；金额与 SKU 在服务端生成 | 仅供小程序虚拟支付签名；Android 原生支付协议待确认 |
 | `GET /api/wxpay/orders` · [后端](../../yuanlu/app/api/wxpay/orders/route.ts) · [小程序](../../yuanlu-weapp-traditional/pages/subscription/orders/index.js) | 登录 | 无 | E({orders:[{outTradeNo,planKey,planName,buyQuantity,amountYuan,daysGranted,status,statusLabel,createAt}]})；仅当前账号微信订单，按时间倒序最多100条 | 可承接已有微信订单（金额为元字符串）；Android 新渠道订单范围需产品确认 |
 
-### 6.6 需要用户确认的后端事项
+### 6.6 后端事项与用户决策
 
-| 编号 | 从当前源码可确认的差异 | 建议与依赖 |
+| 编号 | 从当前源码可确认的差异 | 用户决定、建议与依赖 |
 |---|---|---|
-| B1 专属内容的跨端一致性 | lib/data.ts 的内部详情读取只转发 Cookie；lib/podcast-service.ts 的个性化只读 auth()。频道详情的媒体组装另走 core/channel/channel.service.ts，未见与详情相同的专属媒体过滤。Android 有权会话可能在不同入口得到不同资源或状态。 | 建议用户确认后，由服务端统一传递已验证的访问者并复用专属资源筛选。敏感资源最终由服务端控制。验收用同一专属集对照游客、免费、会员、管理员和过期账号，包括字幕、封面/音频投影、PDF及播客收藏态。普通集开发可先行。 |
-| B2 收藏归属 | 本人资料库依赖会话，两个目标的旧版 find-unique 与表单增删仍依赖客户端 userid，读写归属约束不一致。 | 建议批准服务端以当前会话决定归属，兼容既有客户端字段；补本人读写与跨账号隔离回归。在批准前，移动端固定使用当前账号并在换号时清缓存。 |
-| B3 原生支付及订单 | 已有微信小程序 bind→order→requestVirtualPayment→权益轮询。服务端还有微信发货/补单及爱发电的订单恢复；爱发电 recover 接收订单号及可选金额，处理已存在订单。未在此次源码中定位 Android 原生新建交易与验单闭环。 | 由用户决定 Android 分发/支付渠道、SKU、退款、跨渠道订单展示；若选新渠道，另行批准后端下单、回调验签、幂等发放/恢复。已有状态查询独立可开发。见 [微信通知](../../yuanlu/core/wxpay/notify.service.ts)、[补单](../../yuanlu/core/wxpay/reconcile.service.ts)、[爱发电恢复](../../yuanlu/app/api/user/subscription/recover/route.ts)。 |
-| B4 来源与会话 | track-visit 固定将 path 记为 wxapp/；移动 JWT 与 Web 的强制下线版本语义有差别。 | Android 访问归因是否独立、是否要求即时踢出移动设备，由用户分别决定。若需要新增平台参数或令牌版本/撤销机制，先评估旧客户端兼容性。 |
-| B5 游客与缓存策略 | 公开集详情、字幕和下载返回的资源及限制各不相同；180 秒试听系页面控制。离线文件一旦落盘，不会随签名 TTL 自动删除。 | 游客音频是否需要服务端强制截断、会员到期/切号后是否允许播已下载文件，均待确认。若要求强制试听片段或离线授权到期，需独立评估后端与原生存储，避免误把签名到期当作文件到期。 |
-| B6 邮箱建号 | 两端客户端均先验码再注册；在本快照的注册处理器未见对这次验码结果的服务端绑定。 | 建议确认是否将有效验码证明与建号在服务端关联并一次性消费，同时保留现有账号的登录兼容性。仅做源码审查，未执行账号操作。见 [验码](../../yuanlu/app/api/auth/verify-code/route.ts)、[注册](../../yuanlu/app/api/auth/sign-up/route.ts)。 |
+| B1 专属内容的跨端一致性 | lib/data.ts 的内部详情读取只转发 Cookie；lib/podcast-service.ts 的个性化只读 auth()。频道详情的媒体组装另走 core/channel/channel.service.ts，未见与详情相同的专属媒体过滤。Android 有权会话可能在不同入口得到不同资源或状态。 | **用户已确认（是，2026-11-28）**：服务端应统一传递已验证的访问者（支持 Bearer）并复用专属资源筛选，敏感资源最终由服务端控制。改动落点在 `yuanlu` 仓库（需另行授权改动后实施）；验收用同一专属集对照游客、免费、会员、管理员和过期账号，包括字幕、封面/音频投影、PDF 及播客收藏态。 |
+| B2 收藏归属 | 本人资料库依赖会话，两个目标的旧版 find-unique 与表单增删仍依赖客户端 userid，读写归属约束不一致。 | **用户已确认（是，2026-11-28）**：服务端将旧版读写路由统一绑定当前会话用户，并保留既有客户端字段的兼容过渡；改动落点在 `yuanlu` 仓库（需另行授权改动后实施）。在此之前移动端继续固定使用当前账号并在换号时清缓存。 |
+| B3 原生支付及订单 | 已有微信小程序 bind→order→requestVirtualPayment→权益轮询，以及网页版爱发电支付（`https://ifdian.net/order/create` 四档 `WEEKLY/MONTHLY/QUARTERLY/YEARLY` + `remark=userid` → `/api/afdian/webhook` 自动激活 + `/api/user/subscription/recover` 自助找回）。 | **用户已确认（2026-11-28）：Android 支付走爱发电网页版相同渠道**。任务 09 直接复用网页版爱发电套餐（`lib/afdian-plans.ts`、`subscribe-client.tsx`）、外跳支付与 `GET /api/user/subscription/status` 回前台/轮询/手动刷新，并接入 `POST /api/user/subscription/recover`（订单号+可选金额）自助找回，无需新建后端下单接口。见 [套餐规则](../../yuanlu/lib/afdian-plans.ts)、[网页订阅页](../../yuanlu/app/%28main%29/auth/subscribe/subscribe-client.tsx)、[爱发电恢复](../../yuanlu/app/api/user/subscription/recover/route.ts)。 |
+| B4 来源与会话 | track-visit 固定将 path 记为 wxapp/；移动 JWT 与 Web 的强制下线版本语义有差别。 | **用户已确认并授权修改 `yuanlu`（2026-11-28）**：B4-1 `/api/track-visit` 新增可选 `platform: "android"` 写入 `android/` 前缀（缺省保持 `wxapp/` 兼容老小程序）；B4-2 移动 JWT 签发写入 `sessionVersion`，校验仅当 Token 含 `sessionVersion` 且与库内不一致时返 401（温和兼容老 Token）。 |
+| B5 游客与缓存策略 | 公开集详情、字幕和下载返回的资源及限制各不相同；180 秒试听系页面控制。离线文件一旦落盘，不会随签名 TTL 自动删除。 | **用户已确认（2026-11-28）**：B5-1 游客 180 秒保持客户端拦截；B5-2 离线音频采用**方案 C（严格随到期与退出失效）**，Android 侧按账号隔离并在退出、换号或服务端确认非会员/到期时自动清理并禁用离线命中（断网保留同账号有效会话缓存以支持飞行模式）。 |
+| B6 邮箱建号 | 两端客户端均先验码再注册；在本快照的注册处理器未见对这次验码结果的服务端绑定。 | **用户已确认并授权修改 `yuanlu`（2026-11-28）**：采用服务端无感加固，`verify-code` 验证成功后记录已验状态，`sign-up` 校验有效已验记录并在建号后一次性删除，兼容既有客户端请求参数。 |
 
 **待确认的运行事实**包括生产部署是否等同上述提交、真实账号/SKU 和商户配置、专属与带词级时间戳的测试资源、OSS/CDN 实际签发与过期响应、并发/弱网时进度及评测的重复写入表现。此次只核对本地源码，没有调用线上接口、产生订单或写入数据库。建议下一次联调以脱敏样本验证这些边界。
 

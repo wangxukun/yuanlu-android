@@ -3,6 +3,7 @@ package com.wxkzd.yuanlu.domain.repository
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.ChannelData
 import com.wxkzd.yuanlu.domain.model.ChannelSummary
+import com.wxkzd.yuanlu.domain.model.DeepDiveResult
 import com.wxkzd.yuanlu.domain.model.DictEntry
 import com.wxkzd.yuanlu.domain.model.Comment
 import com.wxkzd.yuanlu.domain.model.Episode
@@ -16,6 +17,8 @@ import com.wxkzd.yuanlu.domain.model.Podcast
 import com.wxkzd.yuanlu.domain.model.PodcastDetail
 import com.wxkzd.yuanlu.domain.model.SubtitleBundle
 import com.wxkzd.yuanlu.domain.model.Tag
+import com.wxkzd.yuanlu.domain.model.TranscriptPdfFile
+import com.wxkzd.yuanlu.domain.model.TranscriptPreview
 import com.wxkzd.yuanlu.domain.model.VocabularyItem
 import com.wxkzd.yuanlu.domain.model.VocabularyReviewOutcome
 
@@ -64,6 +67,41 @@ interface ContentRepository {
 
     /** 切换评论点赞，返回切换后的 liked 状态 */
     suspend fun toggleCommentLike(commentid: Int): Result<Boolean>
+
+    /** 删除评论（需登录且为作者或管理员） */
+    suspend fun deleteComment(commentid: Int): Result<Unit> =
+        Result.Error(600, "not implemented")
+
+    /** 举报评论（公开可用，返回服务端提示文案） */
+    suspend fun reportComment(
+        commentid: Int,
+        commentText: String,
+        reporterName: String? = null,
+        reportTime: String? = null,
+        commentAt: String? = null,
+        targetUrl: String? = null,
+        authorName: String? = null
+    ): Result<String> = Result.Error(600, "not implemented")
+
+    /** 获取会员音频离线下载签名直链（GET /api/episode/download，1 小时有效） */
+    suspend fun getEpisodeDownloadUrl(episodeid: String): Result<String> =
+        Result.Error(600, "not implemented")
+
+    /** 获取登录用户文稿版式预览（GET /api/episode/transcript-preview，前 5 句） */
+    suspend fun getTranscriptPreview(episodeid: String): Result<TranscriptPreview> =
+        Result.Error(600, "not implemented")
+
+    /** 导出会员双语文稿 PDF 二进制（GET /api/episode/transcript-pdf?format=A5） */
+    suspend fun downloadTranscriptPdf(episodeid: String, format: String = "A5"): Result<TranscriptPdfFile> =
+        Result.Error(600, "not implemented")
+
+    /** 探测 AI 精讲是否已有缓存（GET /api/episode/deep-dive?probe=1） */
+    suspend fun probeEpisodeDeepDive(episodeid: String): Result<Boolean> =
+        Result.Error(600, "not implemented")
+
+    /** 获取/生成 AI 精讲正文（GET /api/episode/deep-dive） */
+    suspend fun getEpisodeDeepDive(episodeid: String): Result<DeepDiveResult> =
+        Result.Error(600, "not implemented")
 
     /** 有道文本翻译（需登录，有每日配额） */
     suspend fun translate(text: String): Result<String>

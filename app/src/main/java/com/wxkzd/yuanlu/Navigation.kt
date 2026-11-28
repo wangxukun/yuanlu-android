@@ -102,20 +102,15 @@ private fun AppNavHost(
 ) {
     val backStack = rememberNavBackStack(Main)
 
-    // deep link 消费：yuanlu://speech?episodeId=&subtitleId= → 语音评测指定句；
-    // yuanlu://intensive?episodeId=&positionMs= → 精听页。压栈后清空待处理 URI（一次性）。
+    // deep link 消费：支持 yuanlu://speech|intensive|episode|podcast 与分享落地 https://www.wxkzd.com/episode|podcast/{id}
     LaunchedEffect(pendingDeepLink.value) {
         val uri = pendingDeepLink.value ?: return@LaunchedEffect
-        val episodeId = uri.getQueryParameter("episodeId")
-        val key: NavKey? = when (uri.host) {
-            "speech" -> episodeId?.let {
-                SpeechEvalNav(it, uri.getQueryParameter("subtitleId")?.toIntOrNull())
-            }
-            "intensive" -> episodeId?.let {
-                IntensiveListeningNav(it, uri.getQueryParameter("positionMs")?.toLongOrNull() ?: 0L)
-            }
-            else -> null
-        }
+        val key = parseDeepLinkToNavKey(
+            scheme = uri.scheme,
+            host = uri.host,
+            path = uri.path,
+            queryParam = uri::getQueryParameter
+        )
         if (key != null) {
             backStack.add(key)
             pendingDeepLink.value = null
@@ -399,5 +394,68 @@ private fun AppNavHost(
                 onRetry = vocabularyViewModel::retryForgotten
             )
         }
+    }
+}
+
+/**
+ * 统一解析原生深链与分享落地链接（纯函数，无 Android Uri 依赖，便于单测验证）：
+ * - yuanlu://speech?episodeId=&subtitleId= → SpeechEvalNav
+ * - yuanlu://intensive?episodeId=&positionMs= → IntensiveListeningNav
+ * - yuanlu://episode?id= 或 yuanlu://episode/{id} → PlayerNav
+ * - yuanlu://podcast?id= 或 yuanlu://podcast/{id} → PodcastDetailNav
+ * - https://www.wxkzd.com/episode/{id} → PlayerNav
+ * - https://www.wxkzd.com/podcast/{id} → PodcastDetailNav
+ */
+internal fun parseDeepLinkToNavKey(
+    scheme: String?,
+    host: String?,
+    path: String?,
+    queryParam: (String) -> String?
+): NavKey? {
+    val cleanSegments = path.orEmpty().trim('/').split('/').filter { it.isNotBlank() }
+    return when (scheme?.lowercase()) {
+        "yuanlu" -> when (host?.lowercase()) {
+            "speech" -> {
+                val epId = queryParam("episodeId")?.takeIf { it.isNotBlank() }
+                    ?: queryParam("id")?.takeIf { it.isNotBlank() }
+                    ?: cleanSegments.firstOrNull()
+                epId?.let { SpeechEvalNav(it, queryParam("subtitleId")?.toIntOrNull()) }
+            }
+            "intensive" -> {
+                val epId = queryParam("episodeId")?.takeIf { it.isNotBlank() }
+                    ?: queryParam("id")?.takeIf { it.isNotBlank() }
+                    ?: cleanSegments.firstOrNull()
+                epId?.let { IntensiveListeningNav(it, queryParam("positionMs")?.toLongOrNull() ?: 0L) }
+            }
+            "episode" -> {
+                val epId = queryParam("id")?.takeIf { it.isNotBlank() }
+                    ?: queryParam("episodeId")?.takeIf { it.isNotBlank() }
+                    ?: cleanSegments.firstOrNull()
+                epId?.let(::PlayerNav)
+            }
+            "podcast" -> {
+                val podId = queryParam("id")?.takeIf { it.isNotBlank() }
+                    ?: queryParam("podcastId")?.takeIf { it.isNotBlank() }
+                    ?: cleanSegments.firstOrNull()
+                podId?.let(::PodcastDetailNav)
+            }
+            else -> null
+        }
+        "https", "http" -> {
+            if (host.equals("www.wxkzd.com", ignoreCase = true) ||
+                host.equals("wxkzd.com", ignoreCase = true)
+            ) {
+                val type = cleanSegments.getOrNull(0)?.lowercase()
+                val targetId = cleanSegments.getOrNull(1)?.takeIf { it.isNotBlank() }
+                when {
+                    type == "episode" && targetId != null -> PlayerNav(targetId)
+                    type == "podcast" && targetId != null -> PodcastDetailNav(targetId)
+                    else -> null
+                }
+            } else {
+                null
+            }
+        }
+        else -> null
     }
 }

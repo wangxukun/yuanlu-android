@@ -3,9 +3,13 @@ package com.wxkzd.yuanlu.data.remote
 import com.wxkzd.yuanlu.core.network.ApiResponse
 import com.wxkzd.yuanlu.data.remote.dto.ChannelDataDto
 import com.wxkzd.yuanlu.data.remote.dto.ChannelSummaryDto
+import com.wxkzd.yuanlu.data.remote.dto.CommentActionResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.CommentDto
 import com.wxkzd.yuanlu.data.remote.dto.CreateCommentRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.DeepDiveResponseDto
+import com.wxkzd.yuanlu.data.remote.dto.DeleteCommentRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.DictResponseDto
+import com.wxkzd.yuanlu.data.remote.dto.EpisodeDownloadResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.EpisodeDto
 import com.wxkzd.yuanlu.data.remote.dto.EpisodePageDto
 import com.wxkzd.yuanlu.data.remote.dto.FavoriteMutationDto
@@ -22,8 +26,10 @@ import com.wxkzd.yuanlu.data.remote.dto.LikeCommentResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.PodcastDetailDto
 import com.wxkzd.yuanlu.data.remote.dto.PodcastDto
 import com.wxkzd.yuanlu.data.remote.dto.ProgressUpdateRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.ReportCommentRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.SubtitlesResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.TagDto
+import com.wxkzd.yuanlu.data.remote.dto.TranscriptPreviewResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.TranslateRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.VocabularyAddRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.VocabularyAddResponseDto
@@ -37,6 +43,8 @@ import com.wxkzd.yuanlu.data.remote.dto.VocabularyStatusResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.VocabularyWordsResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.YoudaoResponseDto
 import kotlinx.serialization.json.JsonElement
+import okhttp3.ResponseBody
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.Field
@@ -116,6 +124,36 @@ interface ContentApi {
     /** { liked }：切换点赞，需登录 */
     @POST("api/comment/like")
     suspend fun likeComment(@Body body: LikeCommentRequestDto): LikeCommentResponseDto
+
+    /** { success: true }：删除评论，需登录且为作者或管理员 */
+    @POST("api/comment/delete")
+    suspend fun deleteComment(@Body body: DeleteCommentRequestDto): CommentActionResponseDto
+
+    /** { success, message }：举报评论，公开可用 */
+    @POST("api/comment/report")
+    suspend fun reportComment(@Body body: ReportCommentRequestDto): CommentActionResponseDto
+
+    /** { success, downloadUrl }：会员音频附件签名直链（1 小时有效） */
+    @GET("api/episode/download")
+    suspend fun episodeDownloadUrl(@Query("episodeid") episodeid: String): EpisodeDownloadResponseDto
+
+    /** 信封：登录用户文稿版式预览（前 5 句） */
+    @GET("api/episode/transcript-preview")
+    suspend fun transcriptPreview(@Query("episodeid") episodeid: String): TranscriptPreviewResponseDto
+
+    /** 二进制 application/pdf（失败时为 JSON）：会员文稿 PDF 导出 */
+    @GET("api/episode/transcript-pdf")
+    suspend fun transcriptPdf(
+        @Query("episodeid") episodeid: String,
+        @Query("format") format: String = "A5"
+    ): Response<ResponseBody>
+
+    /** AI 精讲探测/生成：probe=1 仅查缓存，缺省生成完整精讲；403/404/422/503 返回业务码 */
+    @GET("api/episode/deep-dive")
+    suspend fun episodeDeepDive(
+        @Query("episodeid") episodeid: String,
+        @Query("probe") probe: Int? = null
+    ): DeepDiveResponseDto
 
     /** 裸对象：有道文本翻译（definition 为译文），需登录且有每日配额 */
     @POST("api/dictionary/youdao")

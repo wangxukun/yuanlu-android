@@ -2,6 +2,14 @@ package com.wxkzd.yuanlu.data.remote.dto
 
 import com.wxkzd.yuanlu.domain.model.ChannelData
 import com.wxkzd.yuanlu.domain.model.ChannelSummary
+import com.wxkzd.yuanlu.domain.model.DeepDiveContent
+import com.wxkzd.yuanlu.domain.model.DeepDiveQuizItem
+import com.wxkzd.yuanlu.domain.model.DeepDiveResult
+import com.wxkzd.yuanlu.domain.model.DeepDiveSentenceItem
+import com.wxkzd.yuanlu.domain.model.DeepDiveShadowingItem
+import com.wxkzd.yuanlu.domain.model.DeepDiveVocabularyItem
+import com.wxkzd.yuanlu.domain.model.TranscriptPreview
+import com.wxkzd.yuanlu.domain.model.TranscriptPreviewLine
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.EpisodePage
 import com.wxkzd.yuanlu.domain.model.Podcast
@@ -246,6 +254,108 @@ fun SubtitlesResponseDto.toBundle() = SubtitleBundle(
     subtitles = data.map { it.toDomain() },
     audioUrl = audioUrl
 )
+
+/** GET /api/episode/download：{ success, downloadUrl, error? } */
+@Serializable
+data class EpisodeDownloadResponseDto(
+    val success: Boolean = false,
+    val downloadUrl: String? = null,
+    val error: String? = null
+)
+
+/** GET /api/episode/transcript-preview */
+@Serializable
+data class TranscriptPreviewLineDto(
+    val textEn: String = "",
+    val textCn: String? = null
+)
+
+@Serializable
+data class TranscriptPreviewDataDto(
+    val podcastTitle: String = "远路播客",
+    val episodeTitle: String = "",
+    val coverUrl: String? = null,
+    val subtitles: List<TranscriptPreviewLineDto> = emptyList(),
+    val totalSubtitles: Int = 0
+) {
+    fun toDomain() = TranscriptPreview(
+        podcastTitle = podcastTitle.ifBlank { "远路播客" },
+        episodeTitle = episodeTitle,
+        coverUrl = coverUrl,
+        subtitles = subtitles.map { TranscriptPreviewLine(it.textEn, it.textCn) },
+        totalSubtitles = totalSubtitles
+    )
+}
+
+@Serializable
+data class TranscriptPreviewResponseDto(
+    val success: Boolean = false,
+    val data: TranscriptPreviewDataDto? = null,
+    val error: String? = null
+)
+
+/** GET /api/episode/deep-dive?probe=1 与完整生成响应 */
+@Serializable
+data class DeepDiveVocabularyDto(
+    val word: String = "",
+    val phonetic: String? = null,
+    val meaning: String = "",
+    val reason: String? = null
+)
+
+@Serializable
+data class DeepDiveSentenceDto(
+    val text: String = "",
+    val analysis: String = ""
+)
+
+@Serializable
+data class DeepDiveShadowingDto(
+    val text: String = "",
+    val reason: String? = null
+)
+
+@Serializable
+data class DeepDiveQuizDto(
+    val question: String = "",
+    val options: List<String> = emptyList(),
+    val answer: Int = 0,
+    val explanation: String? = null
+)
+
+@Serializable
+data class DeepDiveContentDto(
+    val vocabulary: List<DeepDiveVocabularyDto> = emptyList(),
+    val sentences: List<DeepDiveSentenceDto> = emptyList(),
+    val shadowing: List<DeepDiveShadowingDto> = emptyList(),
+    val quiz: List<DeepDiveQuizDto> = emptyList()
+) {
+    fun toDomain() = DeepDiveContent(
+        vocabulary = vocabulary.map { DeepDiveVocabularyItem(it.word, it.phonetic, it.meaning, it.reason) },
+        sentences = sentences.map { DeepDiveSentenceItem(it.text, it.analysis) },
+        shadowing = shadowing.map { DeepDiveShadowingItem(it.text, it.reason) },
+        quiz = quiz.map { DeepDiveQuizItem(it.question, it.options, it.answer, it.explanation) }
+    )
+}
+
+@Serializable
+data class DeepDivePayloadDto(
+    val cached: Boolean = false,
+    val content: DeepDiveContentDto? = null
+)
+
+@Serializable
+data class DeepDiveResponseDto(
+    val success: Boolean = false,
+    val data: DeepDivePayloadDto? = null,
+    val code: String? = null,
+    val message: String? = null,
+    val error: String? = null
+) {
+    fun toResultOrNull(): DeepDiveResult? = data?.content?.let {
+        DeepDiveResult(content = it.toDomain(), cached = data.cached)
+    }
+}
 
 // ---------- 词典与生词（精听查词，M4 前置 V） ----------
 

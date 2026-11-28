@@ -2,7 +2,10 @@ package com.wxkzd.yuanlu.feature.profile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.wxkzd.yuanlu.core.auth.Permissions
 import com.wxkzd.yuanlu.core.auth.TokenSource
+import com.wxkzd.yuanlu.core.media.CacheUsage
+import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.UserProfile
 import com.wxkzd.yuanlu.domain.repository.AuthRepository
@@ -24,15 +27,25 @@ data class ProfileUiState(
     val isRefreshing: Boolean = false,
     val error: String? = null,
     val profile: UserProfile? = null,
-    val subscription: SubscriptionStatus? = null
+    val subscription: SubscriptionStatus? = null,
+    /** 设备本地离线音频缓存用量（未登录亦可见可清理，对齐小程序 pages/mine/index） */
+    val offlineCacheUsage: CacheUsage = CacheUsage()
 )
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val favoriteCenter: FavoriteCenter,
-    tokenSource: TokenSource
+    tokenSource: TokenSource,
+    private val downloadManager: EpisodeDownloadManager?
 ) : ViewModel() {
+
+    /** 兼容既有单测的无下载管理器构造 */
+    internal constructor(
+        authRepository: AuthRepository,
+        favoriteCenter: FavoriteCenter,
+        tokenSource: TokenSource
+    ) : this(authRepository, favoriteCenter, tokenSource, null)
 
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
@@ -42,6 +55,13 @@ class ProfileViewModel @Inject constructor(
     private var subscriptionJob: Job? = null
 
     init {
+        downloadManager?.let { manager ->
+            viewModelScope.launch {
+                manager.usage.collect { usage ->
+                    _uiState.update { it.copy(offlineCacheUsage = usage) }
+                }
+            }
+        }
         viewModelScope.launch {
             tokenSource.tokenFlow.collect { token ->
                 val nextToken = token?.takeIf { it.isNotBlank() }
@@ -49,13 +69,19 @@ class ProfileViewModel @Inject constructor(
                 sessionToken = nextToken
                 profileJob?.cancel()
                 subscriptionJob?.cancel()
-                _uiState.value = ProfileUiState()
+                val currentUsage = _uiState.value.offlineCacheUsage
+                _uiState.value = ProfileUiState(offlineCacheUsage = currentUsage)
                 if (nextToken != null) {
                     load()
                     refreshSubscription()
                 }
             }
         }
+    }
+
+    /** 清空全部本地离线音频缓存 */
+    fun clearOfflineCache() {
+        downloadManager?.clearAll()
     }
 
     fun refreshSubscription() {
@@ -66,10 +92,16 @@ class ProfileViewModel @Inject constructor(
             ensureActive()
             if (sessionToken != requestToken) return@launch
             when (result) {
-                is Result.Success -> _uiState.update { it.copy(subscription = result.data) }
+                is Result.Success -> {
+                    _uiState.update { it.copy(subscription = result.data) }
+                    downloadManager?.onEntitlementEvaluated(Permissions.isMember(result.data.role))
+                }
                 is Result.Error -> {
                     if (result.code == 401 || result.code == 403 || result.code == 404) {
                         _uiState.update { it.copy(subscription = null) }
+                        if (result.code == 401 || result.code == 403) {
+                            downloadManager?.onEntitlementEvaluated(false)
+                        }
                     }
                 }
                 Result.NetworkError -> Unit
@@ -129,8 +161,9 @@ class ProfileViewModel @Inject constructor(
     fun logout() {
         viewModelScope.launch {
             authRepository.logout()
-            // 清空全局收藏态，避免下一账号/游客态读到上一用户的收藏覆盖值
+            // 清空全局收藏态与本地离线音频（B5-2 方案 C）
             favoriteCenter.clear()
+            downloadManager?.syncSession(null)
         }
     }
 }

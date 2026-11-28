@@ -1,7 +1,11 @@
 package com.wxkzd.yuanlu.feature.player
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,9 +76,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.wxkzd.yuanlu.core.auth.Permissions
+import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
+import com.wxkzd.yuanlu.core.media.EpisodeDownloadState
 import com.wxkzd.yuanlu.domain.model.Comment
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.Subtitle
+import com.wxkzd.yuanlu.domain.model.TranscriptPdfFile
+import java.io.File
 import com.wxkzd.yuanlu.ui.components.BookmarkBorderIcon
 import com.wxkzd.yuanlu.ui.components.BookmarkIcon
 import com.wxkzd.yuanlu.ui.components.CoverImage
@@ -164,7 +174,72 @@ fun PlayerScreen(
     val subtitles by viewModel.subtitles.collectAsStateWithLifecycle()
     val activeSubtitleIndex by viewModel.activeSubtitleIndex.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
+    val pendingPdfExport by viewModel.pendingPdfExport.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    var pdfToSave by remember { mutableStateOf<TranscriptPdfFile?>(null) }
+    var commentToDelete by remember { mutableStateOf<Comment?>(null) }
+    var commentToReport by remember { mutableStateOf<Comment?>(null) }
+    var showRemoveDownloadDialog by remember { mutableStateOf(false) }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val file = pdfToSave
+        pdfToSave = null
+        if (uri == null || file == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(file.bytes)
+                out.flush()
+            } ?: error("无法打开目标文件")
+        }.onSuccess {
+            Toast.makeText(context, "文稿 PDF 已导出", Toast.LENGTH_SHORT).show()
+        }.onFailure { err ->
+            Toast.makeText(context, "导出失败：${err.message ?: "写入异常"}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(pendingPdfExport) {
+        val pending = pendingPdfExport ?: return@LaunchedEffect
+        viewModel.consumePendingPdfExport()
+        val safeName = pending.file.fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .ifBlank { "transcript.pdf" }
+        when (pending.mode) {
+            PdfExportMode.SAVE -> {
+                pdfToSave = pending.file
+                savePdfLauncher.launch(safeName)
+            }
+            PdfExportMode.OPEN -> {
+                runCatching {
+                    val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    val target = File(exportDir, safeName)
+                    target.writeBytes(pending.file.bytes)
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        target
+                    )
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/pdf")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        context.startActivity(viewIntent)
+                    } catch (_: ActivityNotFoundException) {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "打开或分享文稿 PDF"))
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(context, "打开 PDF 失败：${err.message ?: "请尝试导出到本地"}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     LaunchedEffect(toast) {
         toast?.let {
@@ -192,6 +267,7 @@ fun PlayerScreen(
                     state = uiState,
                     episode = episode,
                     isPlayingThis = isPlayingThis,
+                    hasOfflineAudio = uiState.downloadState is EpisodeDownloadState.Downloaded,
                     onBack = onBack,
                     onLogin = onLogin,
                     onOpenPodcast = onOpenPodcast,
@@ -199,18 +275,27 @@ fun PlayerScreen(
                     onOpenSpeechEval = onOpenSpeechEval,
                     onTogglePlayback = viewModel::togglePlayback,
                     onStartListening = viewModel::startIntensiveListening,
-                    onOpenTranscript = { viewModel.setTranscriptOpen(true) },
+                    onDownloadAudio = viewModel::downloadAudio,
+                    onRequestRemoveDownload = { showRemoveDownloadDialog = true },
+                    onOpenTranscript = viewModel::openTranscriptEntry,
+                    onDeepDiveHeaderClick = viewModel::onDeepDiveHeaderClick,
+                    onDeepDiveChipClick = viewModel::onDeepDiveChipClick,
+                    onPickDeepDiveQuizOption = viewModel::pickDeepDiveQuizOption,
+                    onRetryDeepDive = viewModel::loadDeepDive,
                     onTranslateTitle = viewModel::translateTitle,
                     onTranslateDescription = viewModel::translateDescription,
                     onSubmitComment = viewModel::submitComment,
                     onToggleLike = viewModel::toggleCommentLike,
-                    onToggleFavorite = viewModel::toggleFavorite
+                    onRequestDeleteComment = { commentToDelete = it },
+                    onRequestReportComment = { commentToReport = it },
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onAddRelatedToQueue = viewModel::addRelatedToQueue
                 )
             }
         }
     }
 
-    // ---- 文稿（双语字幕）弹层 ----
+    // ---- 在线双语字幕弹层 ----
     if (uiState.isTranscriptOpen && uiState.episode != null) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.setTranscriptOpen(false) },
@@ -219,13 +304,122 @@ fun PlayerScreen(
             TranscriptSheet(
                 subtitles = subtitles,
                 activeIndex = activeSubtitleIndex,
-                audioUnavailable = uiState.audioUrl.isNullOrBlank(),
+                audioUnavailable = uiState.audioUrl.isNullOrBlank() &&
+                    uiState.downloadState !is EpisodeDownloadState.Downloaded,
                 isGuest = !uiState.isLoggedIn,
                 onLogin = onLogin,
                 onSubtitleClick = viewModel::seekToSubtitle,
                 onClose = { viewModel.setTranscriptOpen(false) }
             )
         }
+    }
+
+    // ---- 免费用户文稿版式预览弹层 ----
+    if (uiState.isTranscriptPreviewOpen && uiState.episode != null) {
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.setTranscriptPreviewOpen(false) },
+            containerColor = transcriptSheetBg()
+        ) {
+            TranscriptPreviewSheet(
+                episode = uiState.episode!!,
+                preview = uiState.transcriptPreview,
+                isLoading = uiState.isTranscriptPreviewLoading,
+                error = uiState.transcriptPreviewError,
+                onRetry = viewModel::openTranscriptPreview,
+                onViewOnlineSubtitles = { viewModel.setTranscriptOpen(true) },
+                onClose = { viewModel.setTranscriptPreviewOpen(false) }
+            )
+        }
+    }
+
+    // ---- 会员文稿 PDF 导出/打开弹层 ----
+    if (uiState.isTranscriptMemberSheetOpen && uiState.episode != null) {
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.setTranscriptMemberSheetOpen(false) },
+            containerColor = transcriptSheetBg()
+        ) {
+            TranscriptMemberSheet(
+                isExportingPdf = uiState.isExportingPdf,
+                onOpenPdf = { viewModel.exportTranscriptPdf(PdfExportMode.OPEN) },
+                onSavePdf = { viewModel.exportTranscriptPdf(PdfExportMode.SAVE) },
+                onViewOnlineSubtitles = { viewModel.setTranscriptOpen(true) },
+                onClose = { viewModel.setTranscriptMemberSheetOpen(false) }
+            )
+        }
+    }
+
+    // ---- 移除本集离线音频确认弹窗 ----
+    if (showRemoveDownloadDialog) {
+        val sizeText = (uiState.downloadState as? EpisodeDownloadState.Downloaded)?.let {
+            EpisodeDownloadManager.formatCacheSize(it.sizeBytes, 1)
+        } ?: ""
+        AlertDialog(
+            onDismissRequest = { showRemoveDownloadDialog = false },
+            title = { Text("管理离线音频") },
+            text = {
+                Text(
+                    if (sizeText.isNotEmpty()) "本集已离线缓存（$sizeText），断网时也可直接收听。是否移除本地缓存？"
+                    else "本集已离线缓存，是否移除本地缓存？"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRemoveDownloadDialog = false
+                        viewModel.removeDownloadedAudio()
+                    }
+                ) {
+                    Text("移除缓存", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveDownloadDialog = false }) { Text("保留") }
+            }
+        )
+    }
+
+    // ---- 删除评论确认弹窗 ----
+    commentToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { commentToDelete = null },
+            title = { Text("删除评论") },
+            text = { Text("确定要删除这条评论吗？删除后将无法恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        commentToDelete = null
+                        viewModel.deleteComment(target.commentid)
+                    }
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { commentToDelete = null }) { Text("取消") }
+            }
+        )
+    }
+
+    // ---- 举报评论确认弹窗 ----
+    commentToReport?.let { target ->
+        AlertDialog(
+            onDismissRequest = { commentToReport = null },
+            title = { Text("举报评论") },
+            text = { Text("确定要举报该评论吗？管理员将尽快核实处理。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        commentToReport = null
+                        viewModel.reportComment(target)
+                    }
+                ) {
+                    Text("确认举报", color = brandPrimary(), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { commentToReport = null }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -239,6 +433,7 @@ private fun EpisodeDetailContent(
     state: EpisodeDetailUiState,
     episode: Episode,
     isPlayingThis: Boolean,
+    hasOfflineAudio: Boolean,
     onBack: () -> Unit,
     onLogin: () -> Unit,
     onOpenPodcast: (String) -> Unit,
@@ -246,26 +441,32 @@ private fun EpisodeDetailContent(
     onOpenSpeechEval: (String) -> Unit,
     onTogglePlayback: () -> Unit,
     onStartListening: () -> Unit,
+    onDownloadAudio: () -> Unit,
+    onRequestRemoveDownload: () -> Unit,
     onOpenTranscript: () -> Unit,
+    onDeepDiveHeaderClick: () -> Unit,
+    onDeepDiveChipClick: (String) -> Unit,
+    onPickDeepDiveQuizOption: (Int, Int) -> Unit,
+    onRetryDeepDive: () -> Unit,
     onTranslateTitle: () -> Unit,
     onTranslateDescription: () -> Unit,
     onSubmitComment: (String, Int?) -> Unit,
     onToggleLike: (Int) -> Unit,
-    onToggleFavorite: () -> Unit
+    onRequestDeleteComment: (Comment) -> Unit,
+    onRequestReportComment: (Comment) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddRelatedToQueue: (Episode) -> Unit
 ) {
     val context = LocalContext.current
-    // 权限口径统一走 Permissions（yuanlu guard.ts 客户端复刻）：
-    // 锁图标只用于会员专属剧集 + 已登录的非会员；游客/会员显示正向图标，点击时引导
     val isLocked = Permissions.isExclusiveLockedForUser(episode.isExclusive, state.isLoggedIn, state.userRole)
     val isMember = Permissions.isMember(state.userRole)
-    val audioUnavailable = state.audioUrl.isNullOrBlank()
+    val audioUnavailable = !hasOfflineAudio && state.audioUrl.isNullOrBlank()
 
     fun handlePlayTap(listen: Boolean) {
         when {
-            // 会员专属剧集（checkExclusivePlay 口径）：游客→登录引导；已登录非会员→升级提示
+            hasOfflineAudio -> if (listen) onStartListening() else onTogglePlayback()
             episode.isExclusive && !state.isLoggedIn -> onLogin()
             isLocked -> Toast.makeText(context, "PRO剧集仅对会员开放", Toast.LENGTH_SHORT).show()
-            // 非专属剧集人人可播：游客无音频直链，直接进入 3 分钟字幕试看
             !state.isLoggedIn -> onStartListening()
             audioUnavailable -> Toast.makeText(context, "音频暂不可用，请稍后重试", Toast.LENGTH_SHORT).show()
             else -> if (listen) onStartListening() else onTogglePlayback()
@@ -486,10 +687,10 @@ private fun EpisodeDetailContent(
             ActionSection(
                 isPlayingThis = isPlayingThis,
                 isLocked = isLocked,
+                downloadState = state.downloadState,
                 isFavorited = state.isFavorited,
                 isFavoriteBusy = state.isFavoriteBusy,
                 onListening = { handlePlayTap(listen = true) },
-                // 语音评测（对齐 Web handleStartPractice）：游客→登录引导；专属+非会员→升级提示；其余进入评测页
                 onPractice = {
                     when {
                         !state.isLoggedIn -> onLogin()
@@ -497,23 +698,28 @@ private fun EpisodeDetailContent(
                         else -> onOpenSpeechEval(episode.episodeid)
                     }
                 },
-                // 音频下载（对齐 Web handleDownloadAudio）：游客/非会员给权限提示，会员提示功能排期
                 onDownloadAudio = {
-                    when {
-                        !state.isLoggedIn -> Toast.makeText(context, "音频下载仅对会员开放", Toast.LENGTH_SHORT).show()
-                        !isMember -> Toast.makeText(context, "音频下载仅对会员开放，升级会员即可解锁", Toast.LENGTH_SHORT).show()
-                        else -> Toast.makeText(context, "音频下载功能即将上线", Toast.LENGTH_SHORT).show()
+                    when (state.downloadState) {
+                        is EpisodeDownloadState.Downloaded -> onRequestRemoveDownload()
+                        is EpisodeDownloadState.Downloading -> Toast.makeText(context, "正在下载离线音频...", Toast.LENGTH_SHORT).show()
+                        else -> when {
+                            !state.isLoggedIn -> {
+                                Toast.makeText(context, "音频下载仅对会员开放，请先登录", Toast.LENGTH_SHORT).show()
+                                onLogin()
+                            }
+                            !isMember -> Toast.makeText(context, "音频下载仅对会员开放，升级会员即可解锁", Toast.LENGTH_SHORT).show()
+                            else -> onDownloadAudio()
+                        }
                     }
                 },
-                // 文稿（对齐 Web）：游客→权限提示；登录用户打开双语文稿（非会员为预览口径）
                 onTranscript = {
                     if (!state.isLoggedIn) {
-                        Toast.makeText(context, "文稿下载仅对会员开放", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "请先登录后查看文稿", Toast.LENGTH_SHORT).show()
+                        onLogin()
                     } else {
                         onOpenTranscript()
                     }
                 },
-                // 收藏（对齐 Web handleToggleFavorite）：游客先登录，登录后走 FavoriteCenter
                 onFavorite = {
                     if (!state.isLoggedIn) {
                         Toast.makeText(context, "请先登录后收藏", Toast.LENGTH_SHORT).show()
@@ -522,13 +728,44 @@ private fun EpisodeDetailContent(
                     }
                 },
                 onShare = {
-                    val text = "剧集「${episode.title}」- ${episode.podcastTitle ?: "远路英语"}"
+                    val shareUrl = "https://www.wxkzd.com/episode/${episode.episodeid}"
+                    val text = "剧集「${episode.title}」- ${episode.podcastTitle ?: "远路英语"}\n$shareUrl"
                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, episode.title)
                         putExtra(Intent.EXTRA_TEXT, text)
                     }
-                    context.startActivity(Intent.createChooser(sendIntent, "分享剧集"))
+                    runCatching {
+                        context.startActivity(Intent.createChooser(sendIntent, "分享剧集"))
+                    }.onFailure {
+                        Toast.makeText(context, "未找到可用的分享应用", Toast.LENGTH_SHORT).show()
+                    }
                 }
+            )
+        }
+
+        // ---- AI 精讲本集（PRO 专属，探测缓存→按需生成→四分类过滤与测验） ----
+        item(key = "ai_deep_dive") {
+            AiDeepDiveSection(
+                isLoggedIn = state.isLoggedIn,
+                isMember = isMember,
+                content = state.deepDiveContent,
+                isOpen = state.isDeepDiveOpen,
+                isLoading = state.isDeepDiveLoading,
+                isGenerating = state.isDeepDiveGenerating,
+                error = state.deepDiveError,
+                activeFilter = state.deepDiveFilter,
+                quizAnswers = state.deepDiveQuizAnswers,
+                onHeaderClick = {
+                    if (!state.isLoggedIn) onLogin()
+                    onDeepDiveHeaderClick()
+                },
+                onChipClick = { key ->
+                    if (!state.isLoggedIn) onLogin()
+                    onDeepDiveChipClick(key)
+                },
+                onPickQuizOption = onPickDeepDiveQuizOption,
+                onRetry = onRetryDeepDive
             )
         }
 
@@ -566,8 +803,12 @@ private fun EpisodeDetailContent(
             CommentsList(
                 comments = state.comments,
                 isLoading = state.isLoadingComments,
+                currentUserId = state.currentUserId,
+                isAdmin = Permissions.isAdmin(state.userRole),
                 onToggleLike = onToggleLike,
-                onReply = { content, parentId -> onSubmitComment(content, parentId) }
+                onReply = { content, parentId -> onSubmitComment(content, parentId) },
+                onDelete = onRequestDeleteComment,
+                onReport = onRequestReportComment
             )
         }
 
@@ -588,9 +829,7 @@ private fun EpisodeDetailContent(
                     index = index,
                     podcastTitle = episode.podcastTitle,
                     onClick = { onOpenEpisode(ep.episodeid) },
-                    onAdd = {
-                        Toast.makeText(context, "播放队列功能即将上线", Toast.LENGTH_SHORT).show()
-                    }
+                    onAdd = { onAddRelatedToQueue(ep) }
                 )
             }
             item(key = "related_more") {
@@ -667,6 +906,7 @@ private fun difficultyColor(level: String): Color = when {
 private fun ActionSection(
     isPlayingThis: Boolean,
     isLocked: Boolean,
+    downloadState: EpisodeDownloadState,
     isFavorited: Boolean,
     isFavoriteBusy: Boolean,
     onListening: () -> Unit,
@@ -710,7 +950,22 @@ private fun ActionSection(
                 .padding(top = 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            IconActionBox(icon = DownloadIcon, label = "音频", onClick = onDownloadAudio, modifier = Modifier.weight(1f))
+            val (downloadLabel, downloadTint) = when (downloadState) {
+                is EpisodeDownloadState.Downloading -> {
+                    val txt = if (downloadState.isRetrying) "重试中" else "${downloadState.progress}%"
+                    txt to brandPrimary()
+                }
+                is EpisodeDownloadState.Downloaded -> "已缓存" to brandPrimary()
+                is EpisodeDownloadState.Failed -> "重试下载" to MaterialTheme.colorScheme.error
+                EpisodeDownloadState.NotDownloaded -> "音频" to subTextColor()
+            }
+            IconActionBox(
+                icon = DownloadIcon,
+                label = downloadLabel,
+                onClick = onDownloadAudio,
+                tint = downloadTint,
+                modifier = Modifier.weight(1f)
+            )
             IconActionBox(icon = DescriptionIcon, label = "文稿", onClick = onTranscript, modifier = Modifier.weight(1f))
             IconActionBox(
                 icon = if (isFavorited) BookmarkIcon else BookmarkBorderIcon,
@@ -970,8 +1225,12 @@ private fun CommentForm(
 private fun CommentsList(
     comments: List<Comment>,
     isLoading: Boolean,
+    currentUserId: String?,
+    isAdmin: Boolean,
     onToggleLike: (Int) -> Unit,
-    onReply: (String, Int) -> Unit
+    onReply: (String, Int) -> Unit,
+    onDelete: (Comment) -> Unit,
+    onReport: (Comment) -> Unit
 ) {
     when {
         isLoading -> Box(
@@ -998,8 +1257,12 @@ private fun CommentsList(
             comments.forEachIndexed { index, comment ->
                 CommentItem(
                     comment = comment,
+                    currentUserId = currentUserId,
+                    isAdmin = isAdmin,
                     onToggleLike = onToggleLike,
-                    onReply = onReply
+                    onReply = onReply,
+                    onDelete = onDelete,
+                    onReport = onReport
                 )
                 if (index < comments.lastIndex) {
                     HorizontalDivider(color = dividerColor().copy(alpha = 0.6f))
@@ -1009,15 +1272,20 @@ private fun CommentsList(
     }
 }
 
-/** 单条评论：头像 / 昵称 / 时间 / 气泡 / 点赞 / 回复（含嵌套回复） */
+/** 单条评论：头像 / 昵称 / 时间 / 气泡 / 点赞 / 回复 / 删除 / 举报（含嵌套回复） */
 @Composable
 private fun CommentItem(
     comment: Comment,
+    currentUserId: String?,
+    isAdmin: Boolean,
     onToggleLike: (Int) -> Unit,
-    onReply: (String, Int) -> Unit
+    onReply: (String, Int) -> Unit,
+    onDelete: (Comment) -> Unit,
+    onReport: (Comment) -> Unit
 ) {
     var replying by remember { mutableStateOf(false) }
     var replyContent by remember { mutableStateOf("") }
+    val canDeleteRoot = isAdmin || (!currentUserId.isNullOrBlank() && comment.userid == currentUserId)
 
     Column(modifier = Modifier.padding(vertical = 12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1043,7 +1311,6 @@ private fun CommentItem(
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                // 气泡：左上直角、其余大圆角
                 Text(
                     text = comment.text,
                     style = MaterialTheme.typography.bodyMedium,
@@ -1077,6 +1344,22 @@ private fun CommentItem(
                         color = hintColor(),
                         modifier = Modifier.clickable { replying = !replying }
                     )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = "举报",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = hintColor(),
+                        modifier = Modifier.clickable { onReport(comment) }
+                    )
+                    if (canDeleteRoot) {
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Text(
+                            text = "删除",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.clickable { onDelete(comment) }
+                        )
+                    }
                 }
 
                 // 回复输入
@@ -1111,6 +1394,7 @@ private fun CommentItem(
 
                 // 嵌套回复
                 comment.replies.forEach { reply ->
+                    val canDeleteReply = isAdmin || (!currentUserId.isNullOrBlank() && reply.userid == currentUserId)
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Avatar(url = reply.avatarUrl, name = reply.nickname, size = 28)
@@ -1141,14 +1425,32 @@ private fun CommentItem(
                                     .padding(10.dp)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Icon(
-                                imageVector = Icons.Filled.ThumbUp,
-                                contentDescription = "点赞",
-                                tint = if (reply.isLiked) brandPrimary() else hintColor(),
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { onToggleLike(reply.commentid) }
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.ThumbUp,
+                                    contentDescription = "点赞",
+                                    tint = if (reply.isLiked) brandPrimary() else hintColor(),
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { onToggleLike(reply.commentid) }
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = "举报",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = hintColor(),
+                                    modifier = Modifier.clickable { onReport(reply) }
+                                )
+                                if (canDeleteReply) {
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Text(
+                                        text = "删除",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.clickable { onDelete(reply) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

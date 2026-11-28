@@ -35,6 +35,18 @@ object MediaModule {
     
     @Provides
     @Singleton
+    fun provideEpisodeDownloadManager(
+        @ApplicationContext context: Context,
+        contentRepository: com.wxkzd.yuanlu.domain.repository.ContentRepository
+    ): EpisodeDownloadManager {
+        return EpisodeDownloadManager(
+            audioDir = java.io.File(context.filesDir, "offline_audio"),
+            fetchDownloadUrl = contentRepository::getEpisodeDownloadUrl
+        )
+    }
+
+    @Provides
+    @Singleton
     fun providePlayerController(
         @ApplicationContext context: Context,
         exoPlayer: ExoPlayer,
