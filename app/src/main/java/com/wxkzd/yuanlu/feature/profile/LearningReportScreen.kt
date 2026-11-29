@@ -72,6 +72,7 @@ private val ReportAmberInk = Color(0xFFB45309)
 @Composable
 fun LearningReportRoute(
     onBack: () -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: LearningReportViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -85,7 +86,7 @@ fun LearningReportRoute(
         onBack = onBack,
         onRetry = viewModel::retry,
         onSelectRange = viewModel::selectRange,
-        onUnlockClick = viewModel::openProPrompt,
+        onUnlockClick = onOpenSubscription,
         onDismissProPrompt = viewModel::dismissProPrompt
     )
 }

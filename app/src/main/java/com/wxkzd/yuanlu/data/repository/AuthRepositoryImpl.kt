@@ -331,6 +331,76 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun recoverSubscription(
+        outTradeNo: String,
+        amount: Double?
+    ): Result<com.wxkzd.yuanlu.domain.model.SubscriptionRecoverResult> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val res = api.recoverSubscription(
+                    com.wxkzd.yuanlu.data.remote.dto.RecoverSubscriptionRequestDto(
+                        outTradeNo = outTradeNo,
+                        amount = amount
+                    )
+                )
+                Result.Success(
+                    com.wxkzd.yuanlu.domain.model.SubscriptionRecoverResult(
+                        success = res.success,
+                        code = res.code,
+                        message = res.message ?: res.error ?: if (res.success) "会员权益已找回" else "找回失败",
+                        daysAdded = res.daysAdded,
+                        newExpiry = res.newExpiry,
+                        isRenewal = res.isRenewal,
+                        needAmount = res.needAmount
+                    )
+                )
+            } catch (e: HttpException) {
+                val raw = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+                val parsed = raw?.takeIf { it.isNotBlank() }?.let { body ->
+                    runCatching {
+                        Json { ignoreUnknownKeys = true }
+                            .decodeFromString<com.wxkzd.yuanlu.data.remote.dto.RecoverSubscriptionResponseDto>(body)
+                    }.getOrNull()
+                }
+                if (parsed != null) {
+                    Result.Success(
+                        com.wxkzd.yuanlu.domain.model.SubscriptionRecoverResult(
+                            success = false,
+                            code = parsed.code,
+                            message = parsed.error ?: parsed.message ?: "找回失败，请重试",
+                            needAmount = parsed.needAmount
+                        )
+                    )
+                } else {
+                    Result.Error(e.code(), e.errorMessage())
+                }
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "找回失败，请稍后重试")
+            }
+        }
+    }
+
+    override suspend fun getSubscriptionOrders(): Result<List<com.wxkzd.yuanlu.domain.model.SubscriptionOrder>> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val res = api.subscriptionOrders()
+                if (res.success) {
+                    Result.Success(res.data?.orders.orEmpty().map { it.toDomain() })
+                } else {
+                    Result.Error(400, res.error ?: res.message ?: "订单加载失败")
+                }
+            } catch (e: HttpException) {
+                Result.Error(e.code(), e.errorMessage())
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "订单加载失败")
+            }
+        }
+    }
+
     // ---------- 账号与安全（绑定手机/邮箱 + 注销） ----------
 
     override suspend fun sendBindPhoneCode(phone: String): Result<SmsSendStatus> {

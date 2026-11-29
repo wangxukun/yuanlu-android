@@ -79,7 +79,8 @@ fun ProfileScreen(
     onOpenFavorites: () -> Unit = {},
     onOpenListeningHistory: () -> Unit = {},
     onOpenLearningPaths: () -> Unit = {},
-    onOpenOfficialAccount: () -> Unit = {}
+    onOpenOfficialAccount: () -> Unit = {},
+    onOpenSubscription: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val userCenterState by userProfileViewModel.uiState.collectAsStateWithLifecycle()
@@ -141,7 +142,7 @@ fun ProfileScreen(
                 // ---- 账户与系统设置 ----
                 MenuCard(title = "账户与系统设置") {
                     if (isLoggedIn) {
-                        MenuRow("我的订阅", Icons.Filled.CreditCard, MaterialTheme.colorScheme.secondary) { comingSoon("我的订阅") }
+                        MenuRow("我的订阅", Icons.Filled.CreditCard, MaterialTheme.colorScheme.secondary) { onOpenSubscription() }
                         if (uiState.subscription?.role == "ADMIN") {
                             MenuRow("控制台", Icons.Filled.Computer, MaterialTheme.colorScheme.error) { comingSoon("控制台") }
                         }

@@ -185,6 +185,7 @@ private fun AppNavHost(
                         onOpenLearningPaths = { open(LearningPathsNav) },
                         onOpenPronunciationNotebook = { open(PronunciationNotebookNav) },
                         onOpenOfficialAccount = { open(OfficialAccountNav) },
+                        onOpenSubscription = { open(SubscriptionNav) },
                         onOpenSentenceDeck = { open(SentenceDeckNav()) },
                         onOpenSentenceShadowing = { sentenceId, subtitleId ->
                             open(SentenceShadowingNav(sentenceId = sentenceId, subtitleId = subtitleId))
@@ -207,7 +208,8 @@ private fun AppNavHost(
                 // 学习报表：复刻小程序 pages/profile/learning-report（近 7 天简报 + PRO 全年报表）
                 entry<LearningReportNav> {
                     com.wxkzd.yuanlu.feature.profile.LearningReportRoute(
-                        onBack = { back() }
+                        onBack = { back() },
+                        onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
                 // 关注公众号 / 关于远路播客（复刻小程序 pages/about/index）
@@ -221,6 +223,22 @@ private fun AppNavHost(
                 entry<ContactSupportNav> {
                     com.wxkzd.yuanlu.feature.profile.ContactSupportRoute(
                         onBack = { back() }
+                    )
+                }
+                // 会员订阅页（B3 爱发电网页版同款渠道 + 轮询/回前台检测 + 自助找回）
+                entry<SubscriptionNav> {
+                    com.wxkzd.yuanlu.feature.subscription.SubscriptionRoute(
+                        onBack = { back() },
+                        onLogin = onLogin,
+                        onOpenOrders = { open(OrdersNav) }
+                    )
+                }
+                // 订单记录页（GET /api/wxpay/orders）
+                entry<OrdersNav> {
+                    com.wxkzd.yuanlu.feature.subscription.OrdersRoute(
+                        onBack = { back() },
+                        onLogin = onLogin,
+                        onGoSubscribe = { open(SubscriptionNav) }
                     )
                 }
                 // 我的收藏：复刻 Web /library/favorites（播客系列/单集双 Tab + 取消收藏）
@@ -247,7 +265,8 @@ private fun AppNavHost(
                 entry<LearningPathsNav> {
                     LearningPathsRoute(
                         onBack = { back() },
-                        onOpenPath = { open(LearningPathDetailNav(it)) }
+                        onOpenPath = { open(LearningPathDetailNav(it)) },
+                        onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
                 // 学习路径详情：播放全部/剧集清单；拥有者可编辑/删除/添加/移除剧集

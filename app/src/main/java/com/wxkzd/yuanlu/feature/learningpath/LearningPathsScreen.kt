@@ -78,6 +78,7 @@ import com.wxkzd.yuanlu.ui.components.LoadingBox
 fun LearningPathsRoute(
     onBack: () -> Unit,
     onOpenPath: (Int) -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: LearningPathsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -172,8 +173,18 @@ fun LearningPathsRoute(
                 )
             },
             confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.dismissProPrompt()
+                        onOpenSubscription()
+                    }
+                ) {
+                    Text("去开通 PRO", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
                 TextButton(onClick = viewModel::dismissProPrompt) {
-                    Text("知道了")
+                    Text("暂不开通")
                 }
             }
         )

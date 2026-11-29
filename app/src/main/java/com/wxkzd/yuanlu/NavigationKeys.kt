@@ -38,6 +38,12 @@ import kotlinx.serialization.Serializable
 /** 帮助与支持 / 联系我们（复刻小程序 pages/contact/index） */
 @Serializable data object ContactSupportNav : NavKey
 
+/** 会员订阅页（B3：爱发电网页版同款渠道 + 轮询/回前台检测 + 自助找回） */
+@Serializable data object SubscriptionNav : NavKey
+
+/** 会员订单记录页（GET /api/wxpay/orders） */
+@Serializable data object OrdersNav : NavKey
+
 /** 我的收藏（播客系列/单集双 Tab，复刻 Web /library/favorites），需登录 */
 @Serializable data object FavoritesNav : NavKey
 

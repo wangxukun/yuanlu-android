@@ -125,3 +125,66 @@ data class ContactRequestDto(
     val subject: String,
     val message: String
 )
+
+/** POST api/user/subscription/recover 爱发电订单自助找回请求体 */
+@Serializable
+data class RecoverSubscriptionRequestDto(
+    val outTradeNo: String,
+    val amount: Double? = null
+)
+
+/** POST api/user/subscription/recover 响应（200 与 4xx 同构） */
+@Serializable
+data class RecoverSubscriptionResponseDto(
+    val success: Boolean = false,
+    val code: String? = null,
+    val message: String? = null,
+    val error: String? = null,
+    val daysAdded: Int? = null,
+    val newExpiry: String? = null,
+    val isRenewal: Boolean = false,
+    val needAmount: Boolean = false
+)
+
+/** GET api/user/subscription/orders 爱发电订单项 */
+@Serializable
+data class SubscriptionOrderDto(
+    val outTradeNo: String = "",
+    val planKey: String = "",
+    val planName: String = "",
+    val buyQuantity: Int = 1,
+    val amountYuan: String = "0.00",
+    val daysGranted: Int = 0,
+    val status: String = "",
+    val statusLabel: String = "",
+    val channel: String = "AFDIAN",
+    val createAt: String = "",
+    val claimedAt: String? = null
+) {
+    fun toDomain() = com.wxkzd.yuanlu.domain.model.SubscriptionOrder(
+        outTradeNo = outTradeNo,
+        planKey = planKey,
+        planName = planName,
+        buyQuantity = buyQuantity,
+        amountYuan = amountYuan,
+        daysGranted = daysGranted,
+        status = status,
+        statusLabel = statusLabel,
+        channel = channel,
+        createAt = createAt,
+        claimedAt = claimedAt
+    )
+}
+
+@Serializable
+data class SubscriptionOrdersDataDto(
+    val orders: List<SubscriptionOrderDto> = emptyList()
+)
+
+@Serializable
+data class SubscriptionOrdersResponseDto(
+    val success: Boolean = false,
+    val data: SubscriptionOrdersDataDto? = null,
+    val message: String? = null,
+    val error: String? = null
+)

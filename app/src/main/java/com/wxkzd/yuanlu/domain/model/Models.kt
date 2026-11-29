@@ -328,6 +328,32 @@ data class LearningReportData(
     val dailyGoalMins: Int = 20
 )
 
+/** 爱发电订单自助找回结果（POST api/user/subscription/recover） */
+data class SubscriptionRecoverResult(
+    val success: Boolean,
+    val code: String? = null,
+    val message: String = "",
+    val daysAdded: Int? = null,
+    val newExpiry: String? = null,
+    val isRenewal: Boolean = false,
+    val needAmount: Boolean = false
+)
+
+/** 爱发电会员订单记录（GET api/user/subscription/orders） */
+data class SubscriptionOrder(
+    val outTradeNo: String,
+    val planKey: String,
+    val planName: String,
+    val buyQuantity: Int = 1,
+    val amountYuan: String = "0.00",
+    val daysGranted: Int = 0,
+    val status: String = "",
+    val statusLabel: String = "",
+    val channel: String = "AFDIAN",
+    val createAt: String = "",
+    val claimedAt: String? = null
+)
+
 /** 每周活动图表的每日数据项（GET api/user/stats/weekly-activity） */
 data class WeeklyActivityItem(
     val day: String = "",      // 星期几中文简称（周一…周日）

@@ -14,9 +14,12 @@ import com.wxkzd.yuanlu.data.remote.dto.LoginRequest
 import com.wxkzd.yuanlu.data.remote.dto.LoginResponseData
 import com.wxkzd.yuanlu.data.remote.dto.ProfileStatsDto
 import com.wxkzd.yuanlu.data.remote.dto.ProfileUpdateResponseDto
+import com.wxkzd.yuanlu.data.remote.dto.RecoverSubscriptionRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.RecoverSubscriptionResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.SignUpRequest
 import com.wxkzd.yuanlu.data.remote.dto.SmsSendRequest
 import com.wxkzd.yuanlu.data.remote.dto.SmsSendResponse
+import com.wxkzd.yuanlu.data.remote.dto.SubscriptionOrdersResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.UpdateActivityRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.UpdateActivityResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.UserProfileDto
@@ -132,4 +135,12 @@ interface AuthApi {
     /** 联系我们 / 帮助与支持留言提交（匿名可提交） */
     @POST("api/contact")
     suspend fun submitContact(@Body request: ContactRequestDto): AuthActionResponse
+
+    /** 爱发电订单自助找回（需登录；支持凭证金额二次提交） */
+    @POST("api/user/subscription/recover")
+    suspend fun recoverSubscription(@Body request: RecoverSubscriptionRequestDto): RecoverSubscriptionResponseDto
+
+    /** 爱发电渠道会员订单记录（需登录，返回最近 100 条） */
+    @GET("api/user/subscription/orders")
+    suspend fun subscriptionOrders(): SubscriptionOrdersResponseDto
 }

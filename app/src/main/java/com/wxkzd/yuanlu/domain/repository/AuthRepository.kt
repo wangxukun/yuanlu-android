@@ -94,4 +94,15 @@ interface AuthRepository {
     /** 帮助与支持 / 联系我们留言提交（POST api/contact，匿名可提交） */
     suspend fun submitContact(email: String, subject: String, message: String): Result<Unit> =
         Result.Success(Unit)
+
+    /** 爱发电订单自助找回（POST api/user/subscription/recover） */
+    suspend fun recoverSubscription(
+        outTradeNo: String,
+        amount: Double? = null
+    ): Result<com.wxkzd.yuanlu.domain.model.SubscriptionRecoverResult> =
+        Result.Error(501, "未实现")
+
+    /** 爱发电渠道会员订单记录（GET api/user/subscription/orders） */
+    suspend fun getSubscriptionOrders(): Result<List<com.wxkzd.yuanlu.domain.model.SubscriptionOrder>> =
+        Result.Success(emptyList())
 }
