@@ -1,6 +1,7 @@
 package com.wxkzd.yuanlu.feature.review
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,8 @@ fun QuotaStatusCard(
     dailyStatusText: String,
     dailyUsed: Int,
     dailyLimit: Int,
+    onPrimaryClick: (() -> Unit)? = null,
+    onDailyClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = isDarkAppearance()
@@ -82,14 +85,16 @@ fun QuotaStatusCard(
                 statusText = primaryStatusText,
                 used = primaryUsed,
                 limit = primaryLimit,
-                isDark = isDark
+                isDark = isDark,
+                onClick = onPrimaryClick
             )
             QuotaProgressBarRow(
                 label = dailyLabel,
                 statusText = dailyStatusText,
                 used = dailyUsed,
                 limit = dailyLimit,
-                isDark = isDark
+                isDark = isDark,
+                onClick = onDailyClick
             )
         }
     }
@@ -101,7 +106,8 @@ private fun QuotaProgressBarRow(
     statusText: String,
     used: Int,
     limit: Int,
-    isDark: Boolean
+    isDark: Boolean,
+    onClick: (() -> Unit)? = null
 ) {
     val level = computeQuotaLevel(used, limit)
     val fraction = if (limit > 0) (used.toFloat() / limit.toFloat()).coerceIn(0f, 1f) else 0f
@@ -118,7 +124,19 @@ private fun QuotaProgressBarRow(
     }
     val trackColor = if (isDark) Ink800 else Color(0xFFF3F1EA)
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

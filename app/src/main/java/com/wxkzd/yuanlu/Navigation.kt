@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -59,6 +60,7 @@ import com.wxkzd.yuanlu.feature.voice.SpeechEvalRoute
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularyReviewScreen
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularyViewModel
 import com.wxkzd.yuanlu.theme.ThemeMode
+import com.wxkzd.yuanlu.ui.components.LocalPremiumModalTracker
 import com.wxkzd.yuanlu.ui.main.MainScreen
 
 /** Main Tab 底部导航栏高度（Material3 NavigationBar 默认 80dp），迷你条在其上方悬浮 */
@@ -166,6 +168,21 @@ private fun AppNavHost(
     }
 
     val topKey = backStack.lastOrNull()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // 同步游客态给全局播放器：未登录用户全局限制试听前 3 分钟（180s）
+    LaunchedEffect(isLoggedIn) {
+        shellViewModel.setGuestMode(!isLoggedIn)
+    }
+    LaunchedEffect(Unit) {
+        shellViewModel.guestLimitNotice.collect {
+            android.widget.Toast.makeText(
+                context,
+                "未登录用户最多试听前 3 分钟，登录后解锁完整内容",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
     // B4-1 页面访问统计：切页/切 Tab 上报独立 android/ 前缀（5 秒防重，204 静默）
     LaunchedEffect(topKey, mainSelectedTab) {
         val visitPath = when (val k = topKey) {
@@ -208,6 +225,11 @@ private fun AppNavHost(
     // 精听页底部播放控制由全局迷你播放条接管（替代页内控制条），仅展开全屏播放器时收起
     val miniPlayerVisible = showMiniPlayer && !isFullScreenPlayerOpen
 
+    CompositionLocalProvider(
+        LocalPremiumModalTracker provides { source ->
+            onTrackConversion("PREMIUM_MODAL_OPEN", source, null)
+        }
+    ) {
     Box(modifier = Modifier.fillMaxSize()) {
         NavDisplay(
             backStack = backStack,
@@ -365,7 +387,8 @@ private fun AppNavHost(
                         onLogin = onLogin,
                         onOpenPodcast = { open(PodcastDetailNav(it)) },
                         onOpenEpisode = { open(PlayerNav(it)) },
-                        onOpenSpeechEval = { open(SpeechEvalNav(it)) }
+                        onOpenSpeechEval = { open(SpeechEvalNav(it)) },
+                        onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
                 // 语音评测：剧集详情「语音评测」按钮进入（复刻 Web ImmersiveSpeechPractice）；
@@ -374,7 +397,8 @@ private fun AppNavHost(
                     SpeechEvalRoute(
                         episodeid = key.episodeid,
                         focusSubtitleId = key.subtitleId,
-                        onBack = { back() }
+                        onBack = { back() },
+                        onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
                 // 发音弱项本：能力画像/复习计划/音素诊断/弱项列表（复刻 Web /library/pronunciation）
@@ -389,13 +413,15 @@ private fun AppNavHost(
                         onOpenSpeechEval = { episodeid, subtitleId ->
                             open(SpeechEvalNav(episodeid, subtitleId))
                         },
+                        onOpenSubscription = { open(SubscriptionNav) },
                         viewModel = notebookViewModel
                     )
                 }
                 // 发音闯关复习：弱项句子逐题录音评测（复刻 Web /library/pronunciation/practice）
                 entry<WeaknessPracticeNav> {
                     WeaknessPracticeRoute(
-                        onExit = { back() }
+                        onExit = { back() },
+                        onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
                 // 发音达人榜：周期×维度双 Tab 排行 + 我的排名（复刻 Web /library/pronunciation/leaderboard）
@@ -419,7 +445,8 @@ private fun AppNavHost(
                     SentenceShadowingRoute(
                         sentenceId = key.sentenceId,
                         subtitleId = key.subtitleId,
-                        onBack = { back() }
+                        onBack = { back() },
+                        onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
                 // 精听页：全屏播放器「精听模式」按钮携带进度进入
@@ -428,7 +455,8 @@ private fun AppNavHost(
                         episodeid = key.episodeid,
                         playbackPositionMs = key.positionMs,
                         onBack = { back() },
-                        onLogin = onLogin
+                        onLogin = onLogin,
+                        onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
                 entry<ChannelListNav> {
@@ -528,6 +556,7 @@ private fun AppNavHost(
                 onRetry = vocabularyViewModel::retryForgotten
             )
         }
+    }
     }
 }
 

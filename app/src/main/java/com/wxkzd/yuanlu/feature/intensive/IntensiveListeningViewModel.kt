@@ -73,7 +73,9 @@ data class IntensiveUiState(
     /** 当前是否为游客态（用于 180 秒试听边界拦截与登录后自动恢复全量字幕/音频） */
     val isGuest: Boolean = false,
     /** 游客触发 180 秒试听上限（弹出登录引导弹窗） */
-    val guestLimitReached: Boolean = false
+    val guestLimitReached: Boolean = false,
+    /** 会员触墙弹窗场景键（null 关闭；vocabulary_total / vocabulary_daily / dictionary_quota / sentence_quota） */
+    val premiumModalSource: String? = null
 )
 
 /**
@@ -125,7 +127,8 @@ class IntensiveListeningViewModel @Inject constructor(
         contentRepository = contentRepository,
         tokenStore = tokenStore,
         scope = viewModelScope,
-        onToast = { _toast.value = it }
+        onToast = { _toast.value = it },
+        onPremiumWall = ::openPremiumModal
     )
 
     /** 查词弹层状态；null 关闭 */
@@ -150,17 +153,20 @@ class IntensiveListeningViewModel @Inject constructor(
             }
         }
 
-        // 游客 180 秒试听边界（B5-1 客户端拦截）：到达 180s 自动暂停并触发登录引导
+        // 游客 180 秒试听边界（对齐小程序 _engageGuestLimit）：
+        // 到达 180s 自动暂停并回退到末句句首（仍可反复试听前 180s，底部常驻「登录后解锁全部字幕」按钮）
         viewModelScope.launch {
             playerController.playerState
-                .map { Triple(it.currentEpisode?.episodeid, it.isPlaying, it.currentPosition) }
+                .map { Pair(it.currentEpisode?.episodeid, it.currentPosition) }
                 .distinctUntilChanged()
-                .collect { (activeId, isPlaying, posMs) ->
+                .collect { (activeId, posMs) ->
                     val epId = loadedEpisodeId ?: return@collect
-                    if (_uiState.value.isGuest && isPlaying && activeId == epId && posMs >= GUEST_PREVIEW_LIMIT_MS) {
+                    val ui = _uiState.value
+                    if (ui.isGuest && activeId == epId && posMs >= GUEST_PREVIEW_LIMIT_MS) {
+                        val rewindMs = computeGuestRewindMs(ui.subtitles)
+                        lastJumpAtMs = SystemClock.elapsedRealtime()
                         playerController.pause()
-                        playerController.seekTo(GUEST_PREVIEW_LIMIT_MS)
-                        _uiState.update { it.copy(guestLimitReached = true) }
+                        playerController.seekTo(rewindMs)
                     }
                 }
         }
@@ -236,46 +242,58 @@ class IntensiveListeningViewModel @Inject constructor(
         }
         loadedEpisodeId = episodeid
         val keepTranslation = _uiState.value.showTranslation
-        _uiState.update { IntensiveUiState(isLoading = true, showTranslation = keepTranslation) }
+        val keepGuest = _uiState.value.isGuest
+        _uiState.update {
+            IntensiveUiState(
+                isLoading = true,
+                showTranslation = keepTranslation,
+                isGuest = keepGuest
+            )
+        }
         viewModelScope.launch {
+            val isGuestNow = tokenStore.getToken().isNullOrBlank()
             val episode = when (val episodeResult = contentRepository.getEpisode(episodeid)) {
                 is Result.Success -> episodeResult.data
                 is Result.Error -> {
-                    _uiState.update { it.copy(isLoading = false, error = episodeResult.message) }
+                    _uiState.update { it.copy(isLoading = false, error = episodeResult.message, isGuest = isGuestNow) }
                     return@launch
                 }
                 Result.NetworkError -> {
-                    _uiState.update { it.copy(isLoading = false, error = "网络连接失败") }
+                    _uiState.update { it.copy(isLoading = false, error = "网络连接失败", isGuest = isGuestNow) }
                     return@launch
                 }
             }
 
-            // 字幕接口失败不阻断页面（列表区展示「暂无字幕」），音频直链一并无则不起播
-            var audioUrl: String? = null
+            // 字幕接口失败不阻断页面（列表区展示「暂无字幕」）；未登录公开剧集兜底使用 detail 签名音频直链
+            var subtitlesAudioUrl: String? = null
             var subtitles: List<Subtitle> = emptyList()
             when (val subtitlesResult = contentRepository.getSubtitles(episodeid)) {
                 is Result.Success -> {
                     subtitles = subtitlesResult.data.subtitles
-                    audioUrl = subtitlesResult.data.audioUrl
+                    subtitlesAudioUrl = subtitlesResult.data.audioUrl
                 }
                 else -> Unit
             }
+            val visibleSubtitles = filterGuestPreviewSubtitles(subtitles, isGuestNow)
+            val resolvedAudioUrl = subtitlesAudioUrl?.takeIf { it.isNotBlank() }
+                ?: episode.audioUrl?.takeIf { !episode.isExclusive && it.isNotBlank() }
             _uiState.update { s ->
                 val next = s.copy(
                     isLoading = false,
                     episode = episode,
-                    audioUrl = audioUrl,
-                    subtitles = subtitles,
+                    audioUrl = resolvedAudioUrl,
+                    subtitles = visibleSubtitles,
+                    isGuest = isGuestNow,
                     savedSubtitleIds = sentenceCenter.savedSubtitleIdsByEpisode.value[episodeid] ?: emptySet()
                 )
                 // 边界：用户先切到听写 Tab、字幕异步到达时补初始化当前句，避免无循环目标
                 if (next.transcriptMode == TranscriptMode.DICTATE && next.dictationIndex == null) {
-                    next.copy(dictationIndex = nearestIndexFor(subtitles, playerState.value.currentPosition))
+                    next.copy(dictationIndex = nearestIndexFor(visibleSubtitles, playerState.value.currentPosition))
                 } else {
                     next
                 }
             }
-            if (!tokenStore.getToken().isNullOrBlank()) {
+            if (!isGuestNow) {
                 launch { sentenceCenter.loadEpisodeKeys(episodeid) }
             }
             ensurePlayback(playbackPositionMs)
@@ -309,6 +327,16 @@ class IntensiveListeningViewModel @Inject constructor(
             } else if (res is Result.Success && !res.data) {
                 _uiState.update { s ->
                     if (s.quickTagBannerSentence?.subtitleId == subtitle.id) s.copy(quickTagBannerSentence = null) else s
+                }
+            } else if (res is Result.Error) {
+                val wallSource = com.wxkzd.yuanlu.ui.components.PremiumModalScenarios.sourceFromQuotaError(
+                    httpCode = res.code,
+                    errorCode = res.errorCode,
+                    message = res.message,
+                    defaultOn403 = "sentence_quota"
+                )
+                if (wallSource != null) {
+                    openPremiumModal(wallSource)
                 }
             }
         }
@@ -351,6 +379,14 @@ class IntensiveListeningViewModel @Inject constructor(
 
     fun dismissGuestLimitDialog() {
         _uiState.update { it.copy(guestLimitReached = false) }
+    }
+
+    fun openPremiumModal(source: String) {
+        _uiState.update { it.copy(premiumModalSource = source) }
+    }
+
+    fun dismissPremiumModal() {
+        _uiState.update { it.copy(premiumModalSource = null) }
     }
 
     private fun reloadAfterLogin(episodeid: String) {
@@ -531,5 +567,19 @@ class IntensiveListeningViewModel @Inject constructor(
     companion object {
         const val GUEST_PREVIEW_LIMIT_SEC = 180.0
         const val GUEST_PREVIEW_LIMIT_MS = 180_000L
+
+        /** 游客前端兜底裁剪前 180 秒字幕（与后端 /api/episode/subtitles 同口径） */
+        internal fun filterGuestPreviewSubtitles(subtitles: List<Subtitle>, isGuest: Boolean): List<Subtitle> =
+            if (isGuest) subtitles.filter { it.start < GUEST_PREVIEW_LIMIT_SEC } else subtitles
+
+        /** 游客满 180s 落锁时的回退毫秒数：回退至末句句首，便于继续反复试听前 180s（对齐小程序 _engageGuestLimit） */
+        internal fun computeGuestRewindMs(subtitles: List<Subtitle>): Long {
+            val lastStartSec = subtitles.lastOrNull()?.start
+            return if (lastStartSec != null && lastStartSec >= 0.0 && lastStartSec < GUEST_PREVIEW_LIMIT_SEC) {
+                (lastStartSec * 1000.0).toLong()
+            } else {
+                (GUEST_PREVIEW_LIMIT_MS - 1000L).coerceAtLeast(0L)
+            }
+        }
     }
 }

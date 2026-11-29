@@ -115,11 +115,11 @@ internal fun DiagnosticReportCard(
     showTrend: Boolean = false,
     trendLoading: Boolean = false,
     trend: List<DiagnosticTrendPoint> = emptyList(),
-    onToggleTrend: () -> Unit = {}
+    onToggleTrend: () -> Unit = {},
+    onUnlockClick: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val primary = MaterialTheme.colorScheme.primary
-    val context = LocalContext.current
 
     val topStats = phonemeStats.sortedBy { it.avgScore }.take(DIAGNOSTIC_TOP_N)
     val lockedCount = (topStats.size - FREE_VISIBLE_PHONEMES).coerceAtLeast(0)
@@ -251,13 +251,7 @@ internal fun DiagnosticReportCard(
                                     color = DrcAmber.copy(alpha = 0.55f),
                                     shape = RoundedCornerShape(14.dp)
                                 )
-                                .clickable {
-                                    Toast.makeText(
-                                        context,
-                                        "请前往「我的 → 升级会员」解锁完整 AI 发音诊断报告",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                                .clickable(onClick = onUnlockClick)
                                 .padding(horizontal = 12.dp, vertical = 12.dp)
                         ) {
                             Box(

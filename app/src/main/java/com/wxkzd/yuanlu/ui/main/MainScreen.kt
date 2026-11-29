@@ -149,7 +149,8 @@ fun MainScreen(
                             onOpenPractice = onOpenWeaknessPractice,
                             onOpenLeaderboard = onOpenSpeechLeaderboard,
                             onOpenSpeechEval = onOpenSpeechEval,
-                            onGoDiscover = { onSelectTab(1) }
+                            onGoDiscover = { onSelectTab(1) },
+                            onOpenSubscription = onOpenSubscription
                         )
                     } else {
                         LoginGateScreen(

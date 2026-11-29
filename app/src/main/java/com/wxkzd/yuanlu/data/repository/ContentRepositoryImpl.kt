@@ -259,6 +259,7 @@ class ContentRepositoryImpl internal constructor(
         } catch (e: HttpException) {
             val raw = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
             val serverMsg = extractJsonErrorMessage(raw)
+            val serverCode = extractJsonErrorCode(raw)
             val fallback = when (e.code()) {
                 401 -> "请先登录"
                 403 -> forbiddenFallback
@@ -267,7 +268,7 @@ class ContentRepositoryImpl internal constructor(
                 503 -> "服务暂时不可用，请稍后重试"
                 else -> "请求失败（${e.code()}）"
             }
-            Result.Error(e.code(), serverMsg ?: fallback)
+            Result.Error(e.code(), serverMsg ?: fallback, serverCode)
         } catch (e: Exception) {
             Log.w(TAG, "repository call failed: ${e.javaClass.simpleName}: ${e.message}")
             Result.Error(600, e.message ?: "Unexpected error")
@@ -281,6 +282,18 @@ class ContentRepositoryImpl internal constructor(
             val err = (obj["error"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
             val msg = (obj["message"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
             err?.takeIf { it.isNotBlank() } ?: msg?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun extractJsonErrorCode(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = Json.parseToJsonElement(raw).jsonObject
+            (obj["code"] as? JsonPrimitive)
+                ?.takeIf { it !is JsonNull && it.isString }
+                ?.content
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 
@@ -351,13 +364,16 @@ class ContentRepositoryImpl internal constructor(
             } catch (e: IOException) {
                 Result.NetworkError
             } catch (e: HttpException) {
-                val message = when (e.code()) {
+                val raw = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+                val serverMsg = extractJsonErrorMessage(raw)
+                val serverCode = extractJsonErrorCode(raw)
+                val fallback = when (e.code()) {
                     401 -> "请先登录"
                     403 -> "今日 30 次免费词典查询已用完，升级会员解锁无限查询！"
                     429 -> "查询过于频繁，请明天再试"
                     else -> "词典查询失败（${e.code()}）"
                 }
-                Result.Error(e.code(), message)
+                Result.Error(e.code(), serverMsg ?: fallback, serverCode)
             } catch (e: Exception) {
                 Result.Error(600, e.message ?: "Unexpected error")
             }
@@ -393,13 +409,16 @@ class ContentRepositoryImpl internal constructor(
             } catch (e: IOException) {
                 Result.NetworkError
             } catch (e: HttpException) {
-                val message = when (e.code()) {
+                val raw = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+                val serverMsg = extractJsonErrorMessage(raw)
+                val serverCode = extractJsonErrorCode(raw)
+                val fallback = when (e.code()) {
                     400 -> "该单词已在生词本中"
                     401 -> "请先登录后再保存生词"
                     403 -> "生词本配额已满，升级会员解锁无限生词本"
                     else -> "保存失败（${e.code()}）"
                 }
-                Result.Error(e.code(), message)
+                Result.Error(e.code(), serverMsg ?: fallback, serverCode)
             } catch (e: Exception) {
                 Result.Error(600, e.message ?: "Unexpected error")
             }
@@ -869,12 +888,15 @@ class ContentRepositoryImpl internal constructor(
             } catch (e: IOException) {
                 Result.NetworkError
             } catch (e: HttpException) {
-                val message = when (e.code()) {
+                val raw = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+                val serverMsg = extractJsonErrorMessage(raw)
+                val serverCode = extractJsonErrorCode(raw)
+                val fallback = when (e.code()) {
                     401 -> "请先登录"
                     403 -> "今日免费翻译次数已用完，升级会员解锁无限查询"
                     else -> "请求失败（${e.code()}）"
                 }
-                Result.Error(e.code(), message)
+                Result.Error(e.code(), serverMsg ?: fallback, serverCode)
             } catch (e: FavoriteUnauthorizedException) {
                 Result.Error(401, "请先登录后收藏")
             } catch (e: Exception) {

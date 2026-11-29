@@ -20,8 +20,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -115,6 +118,17 @@ class PlayerController(
 ) {
     private val _playerState = MutableStateFlow(PlayerState())
     val playerState: StateFlow<PlayerState> = _playerState.asStateFlow()
+
+    /** 游客试听 3 分钟拦截触发通知（满 180s 或越界拖动/续播时发射） */
+    private val _guestLimitNotice = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val guestLimitNotice: SharedFlow<Unit> = _guestLimitNotice.asSharedFlow()
+
+    @Volatile
+    private var isGuestMode: Boolean = false
+
+    fun setGuestMode(guest: Boolean) {
+        isGuestMode = guest
+    }
 
     private var progressJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -389,6 +403,7 @@ class PlayerController(
 
     companion object {
         private const val TAG = "PlayerController"
+        const val GUEST_PREVIEW_LIMIT_MS = 180_000L
         private val PLAYBACK_RATES = floatArrayOf(1f, 1.25f, 1.5f, 2f, 0.75f)
     }
 
@@ -517,6 +532,11 @@ class PlayerController(
         if (exoPlayer.isPlaying) {
             exoPlayer.pause()
         } else {
+            if (isGuestMode && exoPlayer.currentPosition >= GUEST_PREVIEW_LIMIT_MS) {
+                exoPlayer.pause()
+                _guestLimitNotice.tryEmit(Unit)
+                return
+            }
             ensurePlaybackServiceConnected()
             exoPlayer.play()
         }
@@ -533,13 +553,24 @@ class PlayerController(
      */
     fun resume() {
         if (exoPlayer.playbackState != Player.STATE_IDLE) {
+            if (isGuestMode && exoPlayer.currentPosition >= GUEST_PREVIEW_LIMIT_MS) {
+                exoPlayer.pause()
+                _guestLimitNotice.tryEmit(Unit)
+                return
+            }
             ensurePlaybackServiceConnected()
             exoPlayer.play()
         }
     }
 
     fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceIn(0L, exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        val durationCap = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        val maxAllowed = if (isGuestMode) minOf(durationCap, GUEST_PREVIEW_LIMIT_MS) else durationCap
+        val clamped = positionMs.coerceIn(0L, maxAllowed)
+        if (isGuestMode && positionMs >= GUEST_PREVIEW_LIMIT_MS) {
+            exoPlayer.pause()
+            _guestLimitNotice.tryEmit(Unit)
+        }
         exoPlayer.seekTo(clamped)
         _playerState.update { it.copy(currentPosition = clamped) }
     }
@@ -552,9 +583,22 @@ class PlayerController(
         progressJob?.cancel()
         progressJob = scope.launch {
             while (isActive) {
+                val pos = exoPlayer.currentPosition
+                if (isGuestMode && pos >= GUEST_PREVIEW_LIMIT_MS) {
+                    exoPlayer.pause()
+                    exoPlayer.seekTo(GUEST_PREVIEW_LIMIT_MS)
+                    _playerState.update {
+                        it.copy(
+                            currentPosition = GUEST_PREVIEW_LIMIT_MS,
+                            bufferedPosition = exoPlayer.bufferedPosition
+                        )
+                    }
+                    _guestLimitNotice.tryEmit(Unit)
+                    break
+                }
                 _playerState.update {
                     it.copy(
-                        currentPosition = exoPlayer.currentPosition,
+                        currentPosition = pos,
                         bufferedPosition = exoPlayer.bufferedPosition
                     )
                 }

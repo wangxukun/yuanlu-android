@@ -123,4 +123,34 @@ class Task07SpeechAndIntensiveTest {
         val forbidden = repo.getDiagnosticTrend() as Result.Error
         assertEquals(403, forbidden.code)
     }
+
+    @Test
+    fun `guest preview trims subtitles at 180s and rewinds to last visible subtitle start`() {
+        val subs = listOf(
+            com.wxkzd.yuanlu.domain.model.Subtitle(id = 1, start = 167.0, end = 172.0, textEn = "Line A", textCn = "句 A"),
+            com.wxkzd.yuanlu.domain.model.Subtitle(id = 2, start = 176.0, end = 181.0, textEn = "Line B", textCn = "句 B"),
+            com.wxkzd.yuanlu.domain.model.Subtitle(id = 3, start = 180.0, end = 186.0, textEn = "Line C", textCn = "句 C"),
+            com.wxkzd.yuanlu.domain.model.Subtitle(id = 4, start = 195.0, end = 202.0, textEn = "Line D", textCn = "句 D")
+        )
+        val guestVisible = com.wxkzd.yuanlu.feature.intensive.IntensiveListeningViewModel.filterGuestPreviewSubtitles(
+            subtitles = subs,
+            isGuest = true
+        )
+        assertEquals(listOf(1, 2), guestVisible.map { it.id })
+
+        val memberVisible = com.wxkzd.yuanlu.feature.intensive.IntensiveListeningViewModel.filterGuestPreviewSubtitles(
+            subtitles = subs,
+            isGuest = false
+        )
+        assertEquals(4, memberVisible.size)
+
+        assertEquals(
+            176_000L,
+            com.wxkzd.yuanlu.feature.intensive.IntensiveListeningViewModel.computeGuestRewindMs(guestVisible)
+        )
+        assertEquals(
+            179_000L,
+            com.wxkzd.yuanlu.feature.intensive.IntensiveListeningViewModel.computeGuestRewindMs(emptyList())
+        )
+    }
 }

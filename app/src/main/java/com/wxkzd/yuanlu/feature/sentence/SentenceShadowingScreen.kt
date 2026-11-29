@@ -39,6 +39,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wxkzd.yuanlu.domain.model.EvalPhase
 import com.wxkzd.yuanlu.feature.player.Ink200
@@ -64,6 +69,7 @@ import com.wxkzd.yuanlu.feature.voice.SpeechEvalCard
 import com.wxkzd.yuanlu.ui.components.EmptyBox
 import com.wxkzd.yuanlu.ui.components.ErrorBox
 import com.wxkzd.yuanlu.ui.components.LoadingBox
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -71,12 +77,17 @@ fun SentenceShadowingRoute(
     sentenceId: Int? = null,
     subtitleId: Int? = null,
     onBack: () -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: SentenceShadowingViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val wordSheet by viewModel.wordSheet.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshQuotaOnResume()
+    }
 
     LaunchedEffect(sentenceId, subtitleId) {
         viewModel.load(initialSentenceId = sentenceId, initialSubtitleId = subtitleId)
@@ -117,8 +128,10 @@ fun SentenceShadowingRoute(
         },
         onToggleRecording = {
             if (state.evalState.phase == EvalPhase.RECORDING) viewModel.stopAndEvaluate()
+            else if (state.quotaLocked) viewModel.openPremiumModal("review_eval_quota")
             else requestMicThenRecord()
         },
+        onQuotaLockedClick = { viewModel.openPremiumModal("review_eval_quota") },
         onAiReading = viewModel::toggleAiReading,
         onPlayOriginal = viewModel::playOriginal,
         onToggleBookmark = viewModel::toggleBookmark,
@@ -140,6 +153,17 @@ fun SentenceShadowingRoute(
             onClose = viewModel::closeWordSheet
         )
     }
+
+    state.premiumModalSource?.let { source ->
+        PremiumModalDialog(
+            source = source,
+            onDismiss = viewModel::dismissPremiumModal,
+            onSubscribe = {
+                viewModel.closeWordSheet()
+                onOpenSubscription()
+            }
+        )
+    }
 }
 
 /**
@@ -159,6 +183,7 @@ internal fun SentenceShadowingScreen(
     onPrev: () -> Unit,
     onNextOrFinish: () -> Unit,
     onToggleRecording: () -> Unit,
+    onQuotaLockedClick: () -> Unit = {},
     onAiReading: () -> Unit,
     onPlayOriginal: (Float) -> Unit,
     onToggleBookmark: () -> Unit,
@@ -269,7 +294,9 @@ internal fun SentenceShadowingScreen(
                                 onToggleBookmark = onToggleBookmark,
                                 isLooping = state.isLooping,
                                 onToggleLoop = onToggleLoop,
-                                useSerifFont = true
+                                useSerifFont = true,
+                                isQuotaExhausted = state.quotaLocked,
+                                onQuotaLockedClick = onQuotaLockedClick
                             )
                         }
                     }

@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -112,6 +114,7 @@ import com.wxkzd.yuanlu.feature.vocabulary.VocabularySheet
 import com.wxkzd.yuanlu.ui.components.EmptyBox
 import com.wxkzd.yuanlu.ui.components.ErrorBox
 import com.wxkzd.yuanlu.ui.components.LoadingBox
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 import kotlinx.coroutines.delay
 
 /** 迷你播放条内容高（2dp 进度线 + 60dp 行），随导航栏 inset 动态避让 */
@@ -127,12 +130,18 @@ fun IntensiveListeningRoute(
     playbackPositionMs: Long,
     onBack: () -> Unit,
     onLogin: () -> Unit = {},
+    onOpenSubscription: () -> Unit = {},
     viewModel: IntensiveListeningViewModel = hiltViewModel()
 ) {
     LaunchedEffect(episodeid) {
         viewModel.load(episodeid, playbackPositionMs)
     }
-    IntensiveListeningScreen(onBack = onBack, onLogin = onLogin, viewModel = viewModel)
+    IntensiveListeningScreen(
+        onBack = onBack,
+        onLogin = onLogin,
+        onOpenSubscription = onOpenSubscription,
+        viewModel = viewModel
+    )
 }
 
 /**
@@ -148,6 +157,7 @@ fun IntensiveListeningRoute(
 fun IntensiveListeningScreen(
     onBack: () -> Unit,
     onLogin: () -> Unit = {},
+    onOpenSubscription: () -> Unit = {},
     viewModel: IntensiveListeningViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -284,8 +294,10 @@ fun IntensiveListeningScreen(
                             dictationIndex = uiState.dictationIndex,
                             transcriptMode = uiState.transcriptMode,
                             seekEnabled = !uiState.audioUrl.isNullOrBlank(),
+                            isGuest = uiState.isGuest,
                             savedSubtitleIds = uiState.savedSubtitleIds,
                             pendingBookmarkIds = uiState.pendingBookmarkIds,
+                            onLogin = onLogin,
                             onSubtitleClick = viewModel::seekToSubtitle,
                             onToggleSentenceLoop = viewModel::toggleSentenceLoop,
                             onToggleSentenceBookmark = viewModel::toggleSentenceBookmark,
@@ -367,6 +379,18 @@ fun IntensiveListeningScreen(
             totalCount = uiState.subtitles.size,
             onRestart = viewModel::restartDictation,
             onExit = { viewModel.setTranscriptMode(TranscriptMode.READ) }
+        )
+    }
+
+    // ---- 生词本/词典/句子本配额触墙弹窗（置于查词弹层之后，覆盖其上，对齐小程序） ----
+    uiState.premiumModalSource?.let { source ->
+        PremiumModalDialog(
+            source = source,
+            onDismiss = viewModel::dismissPremiumModal,
+            onSubscribe = {
+                viewModel.closeWordSheet()
+                onOpenSubscription()
+            }
         )
     }
 }
@@ -455,8 +479,10 @@ private fun SubtitleList(
     dictationIndex: Int?,
     transcriptMode: TranscriptMode,
     seekEnabled: Boolean,
+    isGuest: Boolean = false,
     savedSubtitleIds: Set<Int>,
     pendingBookmarkIds: Set<Int>,
+    onLogin: () -> Unit = {},
     onSubtitleClick: (Subtitle) -> Unit,
     onToggleSentenceLoop: (Int) -> Unit,
     onToggleSentenceBookmark: (Subtitle) -> Unit,
@@ -477,7 +503,7 @@ private fun SubtitleList(
         if (visible == null) {
             // 不在视口内：直接滚到目标位（当前句顶部停在视口 30% 处）
             val anchor = with(density) { (viewport * 0.3f).toInt() }
-            listState.animateScrollToItem(activeIndex, scrollOffset = -anchor)
+            listState.animateScrollToItem(followIndex, scrollOffset = -anchor)
         } else {
             val safetyTop = with(density) { 120.dp.toPx() }
             val safetyBottom = viewport - viewport * 0.35f
@@ -548,6 +574,39 @@ private fun SubtitleList(
                     }
                 )
             }
+        }
+
+        // ---- 游客试听墙：字幕流尾部常驻「登录后解锁全部字幕」绿色胶囊按钮（1:1 复刻小程序） ----
+        if (isGuest && subtitles.isNotEmpty()) {
+            item(key = "guest_unlock_footer") {
+                GuestUnlockFooterButton(onClick = onLogin)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GuestUnlockFooterButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 28.dp, bottom = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Button(
+            onClick = onClick,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Primary600,
+                contentColor = Color.White
+            ),
+            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = "登录后解锁全部字幕",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

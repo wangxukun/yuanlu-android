@@ -41,6 +41,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
@@ -50,10 +53,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wxkzd.yuanlu.domain.model.EvalPhase
 import com.wxkzd.yuanlu.feature.voice.SpeechEvalCard
 import com.wxkzd.yuanlu.ui.components.ErrorBox
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 
 /**
  * 发音闯关复习页（复刻 Web /library/pronunciation/practice，参照设计稿图2）：
@@ -65,9 +71,15 @@ import com.wxkzd.yuanlu.ui.components.ErrorBox
 @Composable
 fun WeaknessPracticeRoute(
     onExit: () -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: WeaknessPracticeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var premiumModalSource by remember { mutableStateOf<String?>(null) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshReviewQuotaOnResume()
+    }
 
     // Toast 一次性消费
     val context = LocalContext.current
@@ -107,7 +119,10 @@ fun WeaknessPracticeRoute(
                     .statusBarsPadding(),
                 contentAlignment = Alignment.Center
             ) { CircularProgressIndicator() }
-            state.isLocked -> LockedPane(onExit = onExit)
+            state.isLocked -> LockedPane(
+                onExit = onExit,
+                onUnlock = { premiumModalSource = "pronunciation_locked" }
+            )
             state.loadError != null -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                 ErrorBox(message = state.loadError ?: "加载失败", onRetry = viewModel::retry)
             }
@@ -176,10 +191,12 @@ fun WeaknessPracticeRoute(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
+                    val isQuotaExhausted = state.quota != null && !state.quota!!.isPremium && state.quota!!.exhausted
                     SpeechEvalCard(
                         state = state.card,
                         onToggleRecording = {
                             if (state.card.phase == EvalPhase.RECORDING) viewModel.stopAndEvaluate()
+                            else if (isQuotaExhausted) premiumModalSource = "review_eval_quota"
                             else requestMicThenRecord()
                         },
                         onAiReading = viewModel::toggleAiReading,
@@ -192,7 +209,9 @@ fun WeaknessPracticeRoute(
                         onPlayWordMe = viewModel::playWordMe,
                         onPrefetchIpa = { viewModel.prefetchIpa() },
                         onToggleBlindReveal = viewModel::toggleBlindReveal,
-                        onShowLatestScore = viewModel::showLatestScore
+                        onShowLatestScore = viewModel::showLatestScore,
+                        isQuotaExhausted = isQuotaExhausted,
+                        onQuotaLockedClick = { premiumModalSource = "review_eval_quota" }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                 }
@@ -230,12 +249,18 @@ fun WeaknessPracticeRoute(
             }
         }
     }
+    premiumModalSource?.let { source ->
+        PremiumModalDialog(
+            source = source,
+            onDismiss = { premiumModalSource = null },
+            onSubscribe = onOpenSubscription
+        )
+    }
 }
 
 /** PRO 会员锁定态（Web locked 页复刻：锁图标 + 说明 + 解锁按钮） */
 @Composable
 private fun LockedPane(onExit: () -> Unit, onUnlock: () -> Unit = onExit) {
-    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -272,10 +297,7 @@ private fun LockedPane(onExit: () -> Unit, onUnlock: () -> Unit = onExit) {
         )
         Spacer(modifier = Modifier.height(20.dp))
         Button(
-            onClick = {
-                Toast.makeText(context, "订阅功能即将上线", Toast.LENGTH_SHORT).show()
-                onUnlock()
-            },
+            onClick = onUnlock,
             shape = RoundedCornerShape(50)
         ) {
             Text("解锁 PRO 会员", modifier = Modifier.padding(horizontal = 12.dp))

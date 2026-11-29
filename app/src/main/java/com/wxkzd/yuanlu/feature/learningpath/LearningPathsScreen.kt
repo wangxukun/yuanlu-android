@@ -67,6 +67,7 @@ import com.wxkzd.yuanlu.ui.components.CoverImage
 import com.wxkzd.yuanlu.ui.components.ErrorBox
 import com.wxkzd.yuanlu.ui.components.LayersIcon
 import com.wxkzd.yuanlu.ui.components.LoadingBox
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 
 /**
  * 「学习路径」列表页（复刻 Web /library/learning-paths 移动端）：
@@ -156,37 +157,12 @@ fun LearningPathsRoute(
         )
     }
 
-    // ---- PRO 会员引导弹窗（免费路径配额超限 / AI 生成） ----
-    if (state.proPromptTitle != null && state.proPromptMessage != null) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissProPrompt,
-            title = {
-                Text(
-                    text = state.proPromptTitle!!,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = state.proPromptMessage!!,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.dismissProPrompt()
-                        onOpenSubscription()
-                    }
-                ) {
-                    Text("去开通 PRO", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissProPrompt) {
-                    Text("暂不开通")
-                }
-            }
+    // ---- PRO 会员触墙弹窗（1:1 复刻小程序 path_quota / path_ai_generate） ----
+    state.proPromptSource?.let { source ->
+        PremiumModalDialog(
+            source = source,
+            onDismiss = viewModel::dismissProPrompt,
+            onSubscribe = onOpenSubscription
         )
     }
 }

@@ -41,6 +41,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,7 +63,7 @@ import com.wxkzd.yuanlu.ui.components.CoverImage
 import com.wxkzd.yuanlu.ui.components.EmptyBox
 import com.wxkzd.yuanlu.ui.components.ErrorBox
 import com.wxkzd.yuanlu.ui.components.LoadingBox
-import android.widget.Toast
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 
 /** 画像雷达紫（Web recharts #7c3aed） */
 private val ProfileRadarColor = Color(0xFF7C3AED)
@@ -83,6 +86,7 @@ fun PronunciationNotebookRoute(
     onOpenPractice: () -> Unit,
     onOpenLeaderboard: () -> Unit,
     onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: PronunciationNotebookViewModel = hiltViewModel()
 ) {
     Column(
@@ -116,6 +120,7 @@ fun PronunciationNotebookRoute(
             onOpenPractice = onOpenPractice,
             onOpenLeaderboard = onOpenLeaderboard,
             onOpenSpeechEval = onOpenSpeechEval,
+            onOpenSubscription = onOpenSubscription,
             modifier = Modifier.weight(1f)
         )
     }
@@ -131,9 +136,11 @@ fun PronunciationNotebookBody(
     onOpenPractice: () -> Unit,
     onOpenLeaderboard: () -> Unit,
     onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit,
+    onOpenSubscription: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var premiumModalSource by remember { mutableStateOf<String?>(null) }
 
     Box(modifier = modifier.fillMaxSize()) {
         when {
@@ -163,7 +170,8 @@ fun PronunciationNotebookBody(
                                 showTrend = state.showDiagnosticTrend,
                                 trendLoading = state.trendLoading,
                                 trend = state.diagnosticTrend,
-                                onToggleTrend = viewModel::toggleDiagnosticTrend
+                                onToggleTrend = viewModel::toggleDiagnosticTrend,
+                                onUnlockClick = { premiumModalSource = "diagnostic_report" }
                             )
                             StatsPanelHeader(
                                 notebook = notebook,
@@ -176,10 +184,34 @@ fun PronunciationNotebookBody(
                             PhonemeRadarCard(notebook)
                             WeakSentenceListCard(
                                 notebook = notebook,
-                                onOpenSpeechEval = onOpenSpeechEval
+                                onOpenSpeechEval = onOpenSpeechEval,
+                                onUnlockClick = { premiumModalSource = "pronunciation_locked" }
                             )
                             Spacer(modifier = Modifier.height(88.dp))
                         }
+                    }
+
+                    premiumModalSource?.let { source ->
+                        val vars = if (source == "pronunciation_locked") {
+                            val worst = notebook.phonemeStats
+                                .minByOrNull { it.avgScore }
+                                ?.phoneme
+                                ?.replace("/", "")
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { "/$it/" }
+                            buildMap<String, Any?> {
+                                if (notebook.totalErrors > 0) put("totalErrors", notebook.totalErrors)
+                                if (worst != null) put("worstPhoneme", worst)
+                            }
+                        } else {
+                            emptyMap()
+                        }
+                        PremiumModalDialog(
+                            source = source,
+                            vars = vars,
+                            onDismiss = { premiumModalSource = null },
+                            onSubscribe = onOpenSubscription
+                        )
                     }
                 }
             }
@@ -599,9 +631,9 @@ private fun PhonemeRadarCard(notebook: SpeechNotebook) {
 @Composable
 private fun WeakSentenceListCard(
     notebook: SpeechNotebook,
-    onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit
+    onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit,
+    onUnlockClick: () -> Unit = {}
 ) {
-    val context = LocalContext.current
     CardShell {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -667,9 +699,7 @@ private fun WeakSentenceListCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                Toast.makeText(context, "解锁 PRO 会员查看完整弱项本", Toast.LENGTH_SHORT).show()
-                            }
+                            .clickable(onClick = onUnlockClick)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

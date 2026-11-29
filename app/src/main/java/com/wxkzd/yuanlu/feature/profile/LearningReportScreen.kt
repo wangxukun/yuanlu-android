@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wxkzd.yuanlu.domain.model.LearningReportDay
 import com.wxkzd.yuanlu.ui.components.ErrorBox
 import com.wxkzd.yuanlu.ui.components.LoadingBox
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 
 private val ReportAccentIndigo = Color(0xFF4F46E5)
 private val ReportAmberBg = Color(0xFFFFFBEB)
@@ -86,7 +87,8 @@ fun LearningReportRoute(
         onBack = onBack,
         onRetry = viewModel::retry,
         onSelectRange = viewModel::selectRange,
-        onUnlockClick = onOpenSubscription,
+        onUnlockClick = viewModel::openProPrompt,
+        onSubscribe = onOpenSubscription,
         onDismissProPrompt = viewModel::dismissProPrompt
     )
 }
@@ -98,6 +100,7 @@ fun LearningReportScreen(
     onRetry: () -> Unit,
     onSelectRange: (TrendRange) -> Unit,
     onUnlockClick: () -> Unit,
+    onSubscribe: () -> Unit = onUnlockClick,
     onDismissProPrompt: () -> Unit
 ) {
     Column(
@@ -196,20 +199,10 @@ fun LearningReportScreen(
     }
 
     if (state.showProPrompt) {
-        AlertDialog(
-            onDismissRequest = onDismissProPrompt,
-            title = { Text("解锁 PRO 完整学习报表", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    text = "升级 PRO 会员即可查看月 / 季 / 年学习趋势图、全年学习热力图与个性化学习建议。",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onDismissProPrompt) {
-                    Text("知道了")
-                }
-            }
+        PremiumModalDialog(
+            source = "stats_report",
+            onDismiss = onDismissProPrompt,
+            onSubscribe = onSubscribe
         )
     }
 }

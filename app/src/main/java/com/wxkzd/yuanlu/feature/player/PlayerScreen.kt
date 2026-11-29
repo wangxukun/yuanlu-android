@@ -72,7 +72,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.wxkzd.yuanlu.core.auth.Permissions
@@ -94,6 +98,7 @@ import com.wxkzd.yuanlu.ui.components.HeadsetIcon
 import com.wxkzd.yuanlu.ui.components.LanguagesIcon
 import com.wxkzd.yuanlu.ui.components.LoadingBox
 import com.wxkzd.yuanlu.ui.components.MicIcon
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 import com.wxkzd.yuanlu.ui.components.ScheduleIcon
 import com.wxkzd.yuanlu.ui.components.TvIcon
 import java.text.SimpleDateFormat
@@ -144,10 +149,14 @@ fun PlayerRoute(
     onOpenPodcast: (String) -> Unit,
     onOpenEpisode: (String) -> Unit,
     onOpenSpeechEval: (String) -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     LaunchedEffect(episodeid) {
         viewModel.load(episodeid)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshSubscriptionOnResume()
     }
     PlayerScreen(
         onBack = onBack,
@@ -155,6 +164,7 @@ fun PlayerRoute(
         onOpenPodcast = onOpenPodcast,
         onOpenEpisode = onOpenEpisode,
         onOpenSpeechEval = onOpenSpeechEval,
+        onOpenSubscription = onOpenSubscription,
         viewModel = viewModel
     )
 }
@@ -167,6 +177,7 @@ fun PlayerScreen(
     onOpenPodcast: (String) -> Unit,
     onOpenEpisode: (String) -> Unit,
     onOpenSpeechEval: (String) -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: PlayerViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -289,7 +300,8 @@ fun PlayerScreen(
                     onRequestDeleteComment = { commentToDelete = it },
                     onRequestReportComment = { commentToReport = it },
                     onToggleFavorite = viewModel::toggleFavorite,
-                    onAddRelatedToQueue = viewModel::addRelatedToQueue
+                    onAddRelatedToQueue = viewModel::addRelatedToQueue,
+                    onOpenPremiumModal = viewModel::openPremiumModal
                 )
             }
         }
@@ -314,22 +326,39 @@ fun PlayerScreen(
         }
     }
 
-    // ---- 免费用户文稿版式预览弹层 ----
+    // ---- 免费用户文稿版式预览弹窗（1:1 复刻小程序居中弹窗 + 会员拦截卡） ----
     if (uiState.isTranscriptPreviewOpen && uiState.episode != null) {
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { viewModel.setTranscriptPreviewOpen(false) },
-            containerColor = transcriptSheetBg()
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            TranscriptPreviewSheet(
-                episode = uiState.episode!!,
-                preview = uiState.transcriptPreview,
-                isLoading = uiState.isTranscriptPreviewLoading,
-                error = uiState.transcriptPreviewError,
-                onRetry = viewModel::openTranscriptPreview,
-                onViewOnlineSubtitles = { viewModel.setTranscriptOpen(true) },
-                onClose = { viewModel.setTranscriptPreviewOpen(false) }
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TranscriptPreviewSheet(
+                    episode = uiState.episode!!,
+                    preview = uiState.transcriptPreview,
+                    isLoading = uiState.isTranscriptPreviewLoading,
+                    error = uiState.transcriptPreviewError,
+                    onRetry = viewModel::openTranscriptPreview,
+                    onSubscribe = onOpenSubscription,
+                    onViewOnlineSubtitles = { viewModel.setTranscriptOpen(true) },
+                    onClose = { viewModel.setTranscriptPreviewOpen(false) }
+                )
+            }
         }
+    }
+
+    // ---- 剧集侧会员触墙弹窗（AI 精讲 / 音频下载 / 专享剧集） ----
+    uiState.premiumModalSource?.let { source ->
+        PremiumModalDialog(
+            source = source,
+            onDismiss = viewModel::dismissPremiumModal,
+            onSubscribe = onOpenSubscription
+        )
     }
 
     // ---- 会员文稿 PDF 导出/打开弹层 ----
@@ -455,7 +484,8 @@ private fun EpisodeDetailContent(
     onRequestDeleteComment: (Comment) -> Unit,
     onRequestReportComment: (Comment) -> Unit,
     onToggleFavorite: () -> Unit,
-    onAddRelatedToQueue: (Episode) -> Unit
+    onAddRelatedToQueue: (Episode) -> Unit,
+    onOpenPremiumModal: (String) -> Unit
 ) {
     val context = LocalContext.current
     val isLocked = Permissions.isExclusiveLockedForUser(episode.isExclusive, state.isLoggedIn, state.userRole)
@@ -466,8 +496,7 @@ private fun EpisodeDetailContent(
         when {
             hasOfflineAudio -> if (listen) onStartListening() else onTogglePlayback()
             episode.isExclusive && !state.isLoggedIn -> onLogin()
-            isLocked -> Toast.makeText(context, "PRO剧集仅对会员开放", Toast.LENGTH_SHORT).show()
-            !state.isLoggedIn -> onStartListening()
+            isLocked -> onOpenPremiumModal("exclusive_play")
             audioUnavailable -> Toast.makeText(context, "音频暂不可用，请稍后重试", Toast.LENGTH_SHORT).show()
             else -> if (listen) onStartListening() else onTogglePlayback()
         }
@@ -694,7 +723,7 @@ private fun EpisodeDetailContent(
                 onPractice = {
                     when {
                         !state.isLoggedIn -> onLogin()
-                        isLocked -> Toast.makeText(context, "语音评测仅对会员开放，升级会员即可解锁", Toast.LENGTH_SHORT).show()
+                        isLocked -> onOpenPremiumModal("exclusive_play")
                         else -> onOpenSpeechEval(episode.episodeid)
                     }
                 },
@@ -707,7 +736,7 @@ private fun EpisodeDetailContent(
                                 Toast.makeText(context, "音频下载仅对会员开放，请先登录", Toast.LENGTH_SHORT).show()
                                 onLogin()
                             }
-                            !isMember -> Toast.makeText(context, "音频下载仅对会员开放，升级会员即可解锁", Toast.LENGTH_SHORT).show()
+                            !isMember -> onOpenPremiumModal("episode_audio_download")
                             else -> onDownloadAudio()
                         }
                     }

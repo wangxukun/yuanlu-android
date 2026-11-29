@@ -500,6 +500,10 @@ class WeaknessPracticeViewModel @Inject constructor(
         updateCard { if (it.playing != PlaybackKind.NONE) it.copy(playing = PlaybackKind.NONE) else it }
     }
 
+    fun refreshReviewQuotaOnResume() {
+        viewModelScope.launch { refreshReviewQuota() }
+    }
+
     private suspend fun refreshReviewQuota() {
         when (val q = speechRepository.getSpeechQuota("review")) {
             is Result.Success -> _uiState.update { it.copy(quota = q.data) }

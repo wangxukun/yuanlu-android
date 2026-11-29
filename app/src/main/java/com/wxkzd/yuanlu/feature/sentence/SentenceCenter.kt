@@ -186,10 +186,12 @@ class SentenceCenter internal constructor(
                     Result.Success(saved)
                 }
                 is Result.Error -> {
-                    // 完整回滚
+                    // 完整回滚；403 容量上限由宿主 ViewModel 统一弹 sentence_quota 触墙弹窗，不再重复弹 Toast
                     _savedSubtitleIdsByEpisode.update { it + (episodeid to prevEpisodeSet) }
                     _sentences.value = prevSentences
-                    _messages.tryEmit(res.message.ifBlank { "收藏操作失败" })
+                    if (res.code != 403) {
+                        _messages.tryEmit(res.message.ifBlank { "收藏操作失败" })
+                    }
                     res
                 }
                 Result.NetworkError -> {

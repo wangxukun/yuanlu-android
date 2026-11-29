@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,11 +53,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wxkzd.yuanlu.domain.model.EvalPhase
 import com.wxkzd.yuanlu.feature.sentence.SentenceTagDrawer
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularySheet
 import com.wxkzd.yuanlu.ui.components.ErrorBox
+import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 
 /**
  * 语音评测页（复刻 Web ImmersiveSpeechPractice 沉浸式练习）：
@@ -68,10 +72,15 @@ fun SpeechEvalRoute(
     episodeid: String,
     focusSubtitleId: Int? = null,
     onBack: () -> Unit,
+    onOpenSubscription: () -> Unit = {},
     viewModel: SpeechEvalViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val wordSheet by viewModel.wordSheet.collectAsStateWithLifecycle()
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshQuotaOnResume()
+    }
 
     // Toast 一次性消费
     val context = LocalContext.current
@@ -192,7 +201,8 @@ fun SpeechEvalRoute(
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     val quota = state.quota
-                    if ((quota != null && !quota.isPremium) || state.isTrialMode) {
+                    val isQuotaExhausted = quota != null && !quota.isPremium && quota.exhausted
+                    if ((quota != null && !quota.isPremium && !quota.exhausted) || state.isTrialMode) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -200,19 +210,16 @@ fun SpeechEvalRoute(
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp)
                         ) {
-                            if (quota != null && !quota.isPremium) {
+                            if (quota != null && !quota.isPremium && !quota.exhausted) {
                                 Surface(
-                                    color = if (quota.exhausted) MaterialTheme.colorScheme.error.copy(alpha = 0.1f)
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
                                     shape = RoundedCornerShape(50)
                                 ) {
                                     Text(
-                                        text = if (quota.exhausted) "今日免费评测次数已用完"
-                                        else "今日免费评测 ${quota.displayUsed}/${quota.limit}",
+                                        text = "今日免费评测 ${quota.displayUsed}/${quota.limit}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (quota.exhausted) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -229,7 +236,9 @@ fun SpeechEvalRoute(
                     SpeechEvalCard(
                         state = state,
                         onToggleRecording = {
-                            if (state.phase == EvalPhase.RECORDING) viewModel.stopAndEvaluate() else requestMicThenRecord()
+                            if (state.phase == EvalPhase.RECORDING) viewModel.stopAndEvaluate()
+                            else if (isQuotaExhausted) viewModel.openPremiumModal("review_eval_quota")
+                            else requestMicThenRecord()
                         },
                         onAiReading = viewModel::toggleAiReading,
                         onPlayOriginal = viewModel::playOriginal,
@@ -244,11 +253,13 @@ fun SpeechEvalRoute(
                         onShowLatestScore = viewModel::showLatestScore,
                         highlightPositionMs = viewModel.highlightPositionMs,
                         savedWords = viewModel.savedWords,
-                        onWordClick = viewModel::onWordClick
+                        onWordClick = viewModel::onWordClick,
+                        isQuotaExhausted = isQuotaExhausted,
+                        onQuotaLockedClick = { viewModel.openPremiumModal("review_eval_quota") }
                     )
                     if (state.isTrialMode && state.index == state.subtitles.lastIndex) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        TrialUnlockCard()
+                        TrialUnlockCard(onClick = { viewModel.openPremiumModal("review_eval_quota") })
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                 }
@@ -338,16 +349,30 @@ fun SpeechEvalRoute(
             onDismiss = viewModel::dismissSentenceEditor
         )
     }
+
+    // ---- 会员触墙弹窗（跟读配额 / 句子本容量 / 生词本配额 / 词典配额；置于查词弹层之后覆盖其上） ----
+    state.premiumModalSource?.let { source ->
+        PremiumModalDialog(
+            source = source,
+            onDismiss = viewModel::dismissPremiumModal,
+            onSubscribe = {
+                viewModel.closeWordSheet()
+                onOpenSubscription()
+            }
+        )
+    }
 }
 
 /** 非会员试用模式：末句后的解锁提示卡（Web "解锁全部练习句子" PRO 卡的移动端简化） */
 @Composable
-private fun TrialUnlockCard() {
+private fun TrialUnlockCard(onClick: () -> Unit = {}) {
     Surface(
         color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f),
         shape = RoundedCornerShape(20.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

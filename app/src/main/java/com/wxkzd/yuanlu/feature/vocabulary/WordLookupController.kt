@@ -3,6 +3,7 @@ package com.wxkzd.yuanlu.feature.vocabulary
 import com.wxkzd.yuanlu.core.auth.TokenStore
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
+import com.wxkzd.yuanlu.ui.components.PremiumModalScenarios
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +17,9 @@ import kotlinx.coroutines.launch
  * - 点词：清洗标点 → 打开弹层 → 查词典回填释义/音标/发音/词源；
  * - 登录用户懒加载已保存生词集合：驱动弹层收藏态与句内已保存词 primary 标色
  *   （Web globalVocabWords 同语义）；
- * - 保存生词：拼装 definition/speakUrl 调 /api/vocabulary/add，成功回写本地缓存。
+ * - 保存生词：拼装 definition/speakUrl 调 /api/vocabulary/add，成功回写本地缓存；
+ * - 403 配额触墙（DICTIONARY_QUOTA_EXCEEDED / VOCABULARY_QUOTA_EXCEEDED /
+ *   VOCABULARY_DAILY_QUOTA_EXCEEDED）统一通过 [onPremiumWall] 唤起微信小程序同款触墙弹窗。
  *
  * 播放控制（如精听点词时暂停跟读）由宿主 ViewModel 在调用前自行处理，
  * 控制器本身不触碰任何播放器。
@@ -25,7 +28,8 @@ class WordLookupController(
     private val contentRepository: ContentRepository,
     private val tokenStore: TokenStore,
     private val scope: CoroutineScope,
-    private val onToast: (String) -> Unit
+    private val onToast: (String) -> Unit,
+    private val onPremiumWall: ((source: String) -> Unit)? = null
 ) {
 
     private val _wordSheet = MutableStateFlow<WordSheetState?>(null)
@@ -52,8 +56,19 @@ class WordLookupController(
             when (val result = contentRepository.lookupWord(cleanWord)) {
                 is Result.Success -> _wordSheet.update { it?.copy(entry = result.data, isLoading = false) }
                 is Result.Error -> {
-                    _wordSheet.update { it?.copy(isLoading = false) }
-                    onToast(result.message)
+                    val wallSource = PremiumModalScenarios.sourceFromQuotaError(
+                        httpCode = result.code,
+                        errorCode = result.errorCode,
+                        message = result.message,
+                        defaultOn403 = "dictionary_quota"
+                    )
+                    if (wallSource != null && onPremiumWall != null) {
+                        _wordSheet.value = null
+                        onPremiumWall.invoke(wallSource)
+                    } else {
+                        _wordSheet.update { it?.copy(isLoading = false) }
+                        onToast(result.message)
+                    }
                 }
                 Result.NetworkError -> {
                     _wordSheet.update { it?.copy(isLoading = false) }
@@ -116,7 +131,17 @@ class WordLookupController(
                 }
                 is Result.Error -> {
                     _wordSheet.update { it?.takeIf { s -> s.word == sheet.word }?.copy(isSaving = false) }
-                    onToast(result.message)
+                    val wallSource = PremiumModalScenarios.sourceFromQuotaError(
+                        httpCode = result.code,
+                        errorCode = result.errorCode,
+                        message = result.message,
+                        defaultOn403 = "vocabulary_total"
+                    )
+                    if (wallSource != null && onPremiumWall != null) {
+                        onPremiumWall.invoke(wallSource)
+                    } else {
+                        onToast(result.message)
+                    }
                 }
                 Result.NetworkError -> {
                     _wordSheet.update { it?.takeIf { s -> s.word == sheet.word }?.copy(isSaving = false) }

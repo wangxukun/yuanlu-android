@@ -32,6 +32,10 @@ class PlayerShellViewModel @Inject constructor(
         .map { it.currentEpisode != null }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val guestLimitNotice = playerController.guestLimitNotice
+
+    fun setGuestMode(guest: Boolean) = playerController.setGuestMode(guest)
+
     fun togglePlayPause() = playerController.togglePlayPause()
 
     fun seekTo(positionMs: Long) = playerController.seekTo(positionMs)

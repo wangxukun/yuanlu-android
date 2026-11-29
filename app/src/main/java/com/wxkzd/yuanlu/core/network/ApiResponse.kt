@@ -13,6 +13,10 @@ data class ApiResponse<T>(
 
 sealed class Result<out T> {
     data class Success<T>(val data: T) : Result<T>()
-    data class Error(val code: Int, val message: String) : Result<Nothing>()
+    data class Error(
+        val code: Int,
+        val message: String,
+        val errorCode: String? = null
+    ) : Result<Nothing>()
     object NetworkError : Result<Nothing>()
 }

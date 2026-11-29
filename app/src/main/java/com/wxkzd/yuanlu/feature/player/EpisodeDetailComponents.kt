@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,12 +44,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,10 @@ import androidx.compose.ui.unit.sp
 import com.wxkzd.yuanlu.domain.model.DeepDiveContent
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.TranscriptPreview
+import com.wxkzd.yuanlu.ui.components.CoverImage
+import com.wxkzd.yuanlu.ui.components.LocalPremiumModalTracker
+import com.wxkzd.yuanlu.ui.components.PremiumInterceptContent
+import com.wxkzd.yuanlu.ui.components.PremiumModalScenarios
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -468,6 +476,11 @@ private fun DeepDiveBlockTitle(title: String, color: Color) {
  * 免费用户文稿版式预览弹层（复刻小程序 components/transcript-preview）：
  * 展示 A5 双语文稿纸张样式（前 5 句 + 页数估算 + 底部渐隐）与会员 PDF 导出提示。
  */
+/**
+ * 免费用户文稿版式预览弹窗（1:1 复刻微信小程序 components/transcript-preview）：
+ * 顶部绿底星芒「文稿预览」徽标 + 右上角关闭按钮 → 恒白 A5 PDF 纸张复刻（页眉/标题+封面/双语句/页脚 + 底部渐隐）
+ * → 下半「文稿下载是会员专属」同源会员拦截卡（紫星芒 + 文稿 PDF 下载 + 价格锚点 + 橙色「解锁下载」+ 暂不开通）。
+ */
 @Composable
 internal fun TranscriptPreviewSheet(
     episode: Episode,
@@ -475,177 +488,289 @@ internal fun TranscriptPreviewSheet(
     isLoading: Boolean,
     error: String?,
     onRetry: () -> Unit,
-    onViewOnlineSubtitles: () -> Unit,
+    onSubscribe: () -> Unit = {},
+    onViewOnlineSubtitles: () -> Unit = {},
     onClose: () -> Unit
 ) {
-    val isDark = isDarkAppearance()
-    val primary = if (isDark) Primary400 else Primary600
-    val titleColor = if (isDark) Ink50 else Ink900
-    val bodyColor = if (isDark) Ink300 else Ink600
-    val subColor = if (isDark) Ink400 else Ink500
-    val paperBg = if (isDark) Ink800 else Color(0xFFFAF8F3)
+    val tracker = LocalPremiumModalTracker.current
+    LaunchedEffect(Unit) {
+        tracker("episode_audio_download")
+    }
+    val interceptScenario = remember { PremiumModalScenarios.transcriptDownloadIntercept() }
 
-    Column(
+    Surface(
+        color = Color.White,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, Ink200),
+        shadowElevation = 12.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 580.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp)
+            .widthIn(max = 360.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "文稿预览",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = titleColor,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = "关闭",
-                tint = subColor,
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
                 modifier = Modifier
-                    .size(24.dp)
-                    .clickable(onClick = onClose)
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-
-        when {
-            isLoading -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                    contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .heightIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp)
+            ) {
+                // 顶部：绿底星芒「文稿预览」胶囊 + 右上角关闭按钮
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    CircularProgressIndicator(color = primary)
-                }
-            }
-            error != null -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(text = error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = onRetry) { Text("重试", color = primary) }
-                }
-            }
-            else -> {
-                val podcastTitle = preview?.podcastTitle?.ifBlank { null } ?: episode.podcastTitle ?: "远路播客"
-                val episodeTitle = preview?.episodeTitle?.ifBlank { null } ?: episode.title
-                val pageCount = calcTranscriptPageCount(preview?.totalSubtitles ?: 0)
-                val lines = preview?.subtitles.orEmpty()
-
-                // A5 纸张预览卡
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(paperBg)
-                        .border(1.dp, if (isDark) Ink700 else Ink200, RoundedCornerShape(14.dp))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "$podcastTitle · A5 双语文稿 · 约 $pageCount 页",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = episodeTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = titleColor
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = if (isDark) Ink700 else Ink200)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        if (lines.isEmpty()) {
-                            Text(
-                                text = "暂无预览数据",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = subColor
+                    Surface(
+                        color = Color(0xFFEDF7F2),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = Primary600,
+                                modifier = Modifier.size(14.dp)
                             )
-                        } else {
-                            lines.forEach { line ->
-                                Text(
-                                    text = line.textEn,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = titleColor
-                                )
-                                val cn = stripSpeakerTag(line.textCn)
-                                if (cn.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "文稿预览",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Primary600
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClose)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = Ink400,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 中部：恒白 A5 PDF 纸张复刻卡
+                when {
+                    isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, Ink200, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = Primary600)
+                        }
+                    }
+                    error != null -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, Ink200, RoundedCornerShape(14.dp))
+                                .padding(vertical = 28.dp, horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = onRetry) { Text("重试", color = Primary600) }
+                        }
+                    }
+                    else -> {
+                        val podcastTitle = preview?.podcastTitle?.ifBlank { null } ?: episode.podcastTitle ?: "远路播客"
+                        val episodeTitle = preview?.episodeTitle?.ifBlank { null } ?: episode.title
+                        val coverUrl = preview?.coverUrl?.ifBlank { null } ?: episode.coverUrl
+                        val pageCount = calcTranscriptPageCount(preview?.totalSubtitles ?: 0)
+                        val lines = preview?.subtitles.orEmpty().take(5)
+
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Ink200),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(232.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                ) {
+                                    // PDF 页眉
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "远路播客 | $podcastTitle",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFF003366),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "AI翻译 仅供参考",
+                                            fontSize = 9.sp,
+                                            color = Color(0xFF666666)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    HorizontalDivider(color = Color(0xFFCFC7B4), thickness = 0.5.dp)
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    // 标题块 + 右侧 16:9 封面缩略图
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = podcastTitle,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF212121),
+                                                lineHeight = 16.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = episodeTitle,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF003366),
+                                                lineHeight = 14.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (!coverUrl.isNullOrBlank()) {
+                                            CoverImage(
+                                                url = coverUrl,
+                                                contentDescription = episodeTitle,
+                                                fallbackUrl = episode.coverFallbackUrl,
+                                                cornerRadius = 4.dp,
+                                                modifier = Modifier
+                                                    .width(64.dp)
+                                                    .height(36.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    HorizontalDivider(color = Color(0xFF4A4436), thickness = 1.dp)
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    // 双语句块
+                                    if (lines.isEmpty()) {
+                                        Text(
+                                            text = "暂无预览数据",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF999999)
+                                        )
+                                    } else {
+                                        lines.forEach { line ->
+                                            Text(
+                                                text = line.textEn,
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Serif,
+                                                lineHeight = 16.5.sp,
+                                                color = Color.Black
+                                            )
+                                            val cn = stripSpeakerTag(line.textCn)
+                                            if (cn.isNotBlank()) {
+                                                Text(
+                                                    text = cn,
+                                                    fontSize = 9.5.sp,
+                                                    lineHeight = 14.5.sp,
+                                                    color = Color.Black.copy(alpha = 0.72f),
+                                                    modifier = Modifier.padding(top = 2.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                        }
+                                    }
+                                }
+
+                                // 页脚（位于渐隐层下方，还原纸张真实感）
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Text(
-                                        text = cn,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = bodyColor,
-                                        modifier = Modifier.padding(top = 2.dp)
+                                        text = "远路播客 · wxkzd.com",
+                                        fontSize = 8.sp,
+                                        color = Color(0xFF666666)
+                                    )
+                                    Text(
+                                        text = "共 ${pageCount} 页 · 第 1 页",
+                                        fontSize = 8.sp,
+                                        color = Color(0xFF666666)
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
+
+                                // 底部白色渐隐遮罩
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(80.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0f to Color.Transparent,
+                                                0.55f to Color.White.copy(alpha = 0.85f),
+                                                1f to Color.White
+                                            )
+                                        )
+                                )
                             }
                         }
                     }
-                    // 底部渐隐遮罩
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, paperBg)
-                                )
-                            )
-                    )
                 }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-        // 会员拦截提示卡
-        Surface(
-            color = Accent100.copy(alpha = if (isDark) 0.16f else 0.7f),
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, Accent300.copy(alpha = 0.6f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = "文稿下载是会员专属",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDark) Ink50 else Accent900
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "升级高级会员即可导出并打开完整排版双语 PDF（A5 便携版式）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isDark) Ink300 else Accent700
+                // 下半：复刻小程序同源会员拦截卡
+                PremiumInterceptContent(
+                    scenario = interceptScenario,
+                    onDismiss = onClose,
+                    onSubscribe = onSubscribe,
+                    forceLightCard = true
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = onViewOnlineSubtitles,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("在线查看字幕")
         }
     }
 }

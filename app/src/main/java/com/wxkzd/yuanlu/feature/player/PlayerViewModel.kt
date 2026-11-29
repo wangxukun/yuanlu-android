@@ -86,7 +86,9 @@ data class EpisodeDetailUiState(
     val isExportingPdf: Boolean = false,
     // 收藏态（全局 FavoriteCenter 驱动）
     val isFavorited: Boolean = false,
-    val isFavoriteBusy: Boolean = false
+    val isFavoriteBusy: Boolean = false,
+    /** 当前弹出的会员触墙场景键（null 关闭；如 episode_deep_dive / episode_audio_download / exclusive_play） */
+    val premiumModalSource: String? = null
 )
 
 @HiltViewModel
@@ -141,9 +143,13 @@ class PlayerViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             isLoggedIn.collect { logged ->
+                val wasLogged = _uiState.value.isLoggedIn
                 _uiState.update { it.copy(isLoggedIn = logged) }
                 if (logged) {
                     refreshSubscriptionRole()
+                    if (!wasLogged) {
+                        loadedEpisodeId?.let { load(it, force = true) }
+                    }
                 } else {
                     authoritativeRole = null
                     _uiState.update { it.copy(userRole = null, currentUserId = null) }
@@ -185,6 +191,20 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             favoriteCenter.messages.collect { _toast.value = it }
         }
+    }
+
+    fun refreshSubscriptionOnResume() {
+        if (_uiState.value.isLoggedIn) {
+            refreshSubscriptionRole()
+        }
+    }
+
+    fun openPremiumModal(source: String) {
+        _uiState.update { it.copy(premiumModalSource = source) }
+    }
+
+    fun dismissPremiumModal() {
+        _uiState.update { it.copy(premiumModalSource = null) }
     }
 
     private fun refreshSubscriptionRole() {
@@ -244,15 +264,19 @@ class PlayerViewModel @Inject constructor(
                 }
             }
 
-            var audioUrl: String? = null
+            var subtitlesAudioUrl: String? = null
             when (val subtitlesResult = contentRepository.getSubtitles(episodeid)) {
                 is Result.Success -> {
                     _subtitles.value = subtitlesResult.data.subtitles
-                    audioUrl = subtitlesResult.data.audioUrl
+                    subtitlesAudioUrl = subtitlesResult.data.audioUrl
                 }
                 is Result.Error -> _toast.value = subtitlesResult.message
                 Result.NetworkError -> _toast.value = "字幕加载失败，请检查网络"
             }
+            // 未登录游客访问非专享剧集时，/api/episode/subtitles 不签发 audioUrl，
+            // 但 /api/episode/detail 已返回 3h 签名直链（对齐小程序前 3 分钟试听口径）
+            val resolvedAudioUrl = subtitlesAudioUrl?.takeIf { it.isNotBlank() }
+                ?: episode.audioUrl?.takeIf { !episode.isExclusive && it.isNotBlank() }
 
             val key = FavoriteCenter.Key(FavoriteCenter.Target.EPISODE, episodeid)
             favoriteKey = key
@@ -262,7 +286,7 @@ class PlayerViewModel @Inject constructor(
                 it.copy(
                     isLoading = false,
                     episode = episode,
-                    audioUrl = audioUrl,
+                    audioUrl = resolvedAudioUrl,
                     isFavorited = initialFavorite,
                     downloadState = downloadManager.stateOf(episodeid)
                 )
@@ -366,8 +390,13 @@ class PlayerViewModel @Inject constructor(
         val episode = state.episode ?: return
         val localUri = downloadManager.getCachedFilePath(episode.episodeid)
             ?.let { Uri.fromFile(File(it)).toString() }
-        val resolvedAudioUrl = localUri ?: state.audioUrl
-        if (resolvedAudioUrl.isNullOrBlank()) return
+        val resolvedAudioUrl = localUri
+            ?: state.audioUrl?.takeIf { it.isNotBlank() }
+            ?: episode.audioUrl?.takeIf { !episode.isExclusive && it.isNotBlank() }
+        if (resolvedAudioUrl.isNullOrBlank()) {
+            _toast.value = "音频暂不可用，请稍后重试"
+            return
+        }
         if (playerState.value.currentEpisode?.episodeid == episode.episodeid) {
             if (intensive) playerController.setIntensiveMode(true)
             playerController.togglePlayPause()
@@ -377,13 +406,19 @@ class PlayerViewModel @Inject constructor(
                 if (rel.episodeid == current.episodeid) return@mapNotNull null
                 val cachedRel = downloadManager.getCachedFilePath(rel.episodeid)
                     ?.let { Uri.fromFile(File(it)).toString() }
-                val relUrl = cachedRel ?: rel.audioUrl
+                val relUrl = cachedRel ?: rel.audioUrl?.takeIf { !rel.isExclusive && it.isNotBlank() }
                 if (relUrl.isNullOrBlank()) null else rel.copy(audioUrl = relUrl)
             }
             viewModelScope.launch {
-                val accountKey = PlaybackResumePolicy.accountKeyFromToken(tokenStore.getToken())
+                val token = tokenStore.getToken()
+                val accountKey = PlaybackResumePolicy.accountKeyFromToken(token)
                 val local = localProgressStore.read(accountKey, current.episodeid)
-                val startMs = PlaybackResumePolicy.resolveResumePositionMs(current, local)
+                val rawStartMs = PlaybackResumePolicy.resolveResumePositionMs(current, local)
+                val startMs = if (token.isNullOrBlank()) {
+                    rawStartMs.coerceAtMost(PlayerController.GUEST_PREVIEW_LIMIT_MS - 1000L).coerceAtLeast(0L)
+                } else {
+                    rawStartMs
+                }
                 playerController.play(
                     episode = current,
                     startPositionMs = startMs,
@@ -395,17 +430,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     /**
-     * 开始精听：离线缓存优先命中，否则用在线音频直链起播；
-     * 无可用音频（游客/无权限）时退回打开在线字幕弹层。
+     * 开始精听：离线缓存优先命中，否则用在线音频直链起播（含未登录游客公开剧集前 3 分钟试听，
+     * 取消旧版游客点击仅弹静态字幕弹层的逻辑，对齐微信小程序）。
      */
     fun startIntensiveListening() {
-        val episode = _uiState.value.episode
-        val hasLocal = episode != null && downloadManager.getCachedFilePath(episode.episodeid) != null
-        if (!hasLocal && _uiState.value.audioUrl.isNullOrBlank()) {
-            _uiState.update { it.copy(isTranscriptOpen = true) }
-        } else {
-            togglePlayback(intensive = true)
-        }
+        togglePlayback(intensive = true)
     }
 
     /** 将相关剧集加入当前播放列表（无在播时直接起播） */
@@ -533,7 +562,7 @@ class PlayerViewModel @Inject constructor(
             return
         }
         if (!Permissions.isMember(state.userRole)) {
-            _toast.value = "AI 精讲仅对会员开放，升级会员即可解锁"
+            _uiState.update { it.copy(premiumModalSource = "episode_deep_dive") }
             return
         }
         if (state.deepDiveContent != null) {
@@ -569,10 +598,10 @@ class PlayerViewModel @Inject constructor(
                             it.copy(
                                 isDeepDiveLoading = false,
                                 isDeepDiveGenerating = false,
-                                deepDiveError = null
+                                deepDiveError = null,
+                                premiumModalSource = "episode_deep_dive"
                             )
                         }
-                        _toast.value = "AI 精讲仅对会员开放，升级会员即可解锁"
                         return@launch
                     }
                     // 探测失败不阻断，交由主接口统一返回错误口径
@@ -606,10 +635,11 @@ class PlayerViewModel @Inject constructor(
                         it.copy(
                             isDeepDiveLoading = false,
                             isDeepDiveGenerating = false,
-                            deepDiveError = if (res.code == 403) null else msg
+                            deepDiveError = if (res.code == 403) null else msg,
+                            premiumModalSource = if (res.code == 403) "episode_deep_dive" else it.premiumModalSource
                         )
                     }
-                    _toast.value = msg
+                    if (res.code != 403) _toast.value = msg
                 }
                 Result.NetworkError -> {
                     val msg = "网络连接失败，AI 精讲加载失败"
@@ -675,7 +705,15 @@ class PlayerViewModel @Inject constructor(
                         TranslateTarget.DESCRIPTION -> it.copy(translatedDesc = result.data)
                     }
                 }
-                is Result.Error -> _toast.value = result.message
+                is Result.Error -> {
+                    val wallSource = com.wxkzd.yuanlu.ui.components.PremiumModalScenarios.sourceFromQuotaError(
+                        httpCode = result.code,
+                        errorCode = result.errorCode,
+                        message = result.message,
+                        defaultOn403 = "dictionary_quota"
+                    )
+                    if (wallSource != null) openPremiumModal(wallSource) else _toast.value = result.message
+                }
                 Result.NetworkError -> _toast.value = "网络错误，请重试"
             }
             _uiState.update {

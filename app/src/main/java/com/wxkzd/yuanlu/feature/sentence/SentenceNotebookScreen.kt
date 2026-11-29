@@ -128,7 +128,8 @@ fun SentenceNotebookScreen(
     onStartDeck: () -> Unit,
     onOpenEpisode: (String) -> Unit,
     onOpenShadowing: (sentenceId: Int, subtitleId: Int?) -> Unit,
-    onGoDiscover: () -> Unit
+    onGoDiscover: () -> Unit,
+    onOpenSubscription: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val playingKey by viewModel.playingKey.collectAsStateWithLifecycle()
@@ -136,6 +137,7 @@ fun SentenceNotebookScreen(
     val loopingKeys by viewModel.loopingKeys.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var premiumModalSource by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(toast) {
         toast?.let {
@@ -180,7 +182,9 @@ fun SentenceNotebookScreen(
                             onOpenShadowing(sentence.id, sentence.subtitleId)
                         }
                     },
-                    onGoDiscover = onGoDiscover
+                    onGoDiscover = onGoDiscover,
+                    onQuotaPrimaryClick = { premiumModalSource = "sentence_quota" },
+                    onQuotaDailyClick = { premiumModalSource = "review_eval_quota" }
                 )
             }
         }
@@ -209,6 +213,15 @@ fun SentenceNotebookScreen(
                 }
             )
         }
+
+        // 句子本配额触墙弹窗（点击容量/今日评测额度条触发）
+        premiumModalSource?.let { source ->
+            com.wxkzd.yuanlu.ui.components.PremiumModalDialog(
+                source = source,
+                onDismiss = { premiumModalSource = null },
+                onSubscribe = onOpenSubscription
+            )
+        }
     }
 }
 
@@ -231,7 +244,9 @@ internal fun SentenceNotebookContent(
     onStartDeck: () -> Unit,
     onOpenEpisode: (String) -> Unit,
     onOpenShadowing: (SavedSentence) -> Unit,
-    onGoDiscover: () -> Unit
+    onGoDiscover: () -> Unit,
+    onQuotaPrimaryClick: (() -> Unit)? = null,
+    onQuotaDailyClick: (() -> Unit)? = null
 ) {
     val isDark = isDarkAppearance()
     val cardBg = if (isDark) Ink900 else Color.White
@@ -274,7 +289,9 @@ internal fun SentenceNotebookContent(
                     dailyLabel = "今日复习评测",
                     dailyStatusText = state.evalQuotaStatusText,
                     dailyUsed = state.evalQuotaUsed ?: 0,
-                    dailyLimit = state.evalQuotaLimit
+                    dailyLimit = state.evalQuotaLimit,
+                    onPrimaryClick = onQuotaPrimaryClick,
+                    onDailyClick = onQuotaDailyClick
                 )
             }
         }

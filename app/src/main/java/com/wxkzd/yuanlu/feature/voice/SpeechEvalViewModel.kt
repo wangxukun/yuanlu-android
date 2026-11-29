@@ -76,7 +76,9 @@ data class SpeechEvalUiState(
     /** learn 场景日池配额快照（以 exhausted 决定能否提交，used=5 缓冲期仍可提交；会员 isPremium=true/remaining=null） */
     val quota: SpeechQuotaInfo? = null,
     /** 历史明细 403（会员专属）vs 404（旧记录无明细）区分标记 */
-    val historyDetailLocked: Boolean = false
+    val historyDetailLocked: Boolean = false,
+    /** 会员触墙弹窗场景键（review_eval_quota / sentence_quota / vocabulary_total / vocabulary_daily / dictionary_quota） */
+    val premiumModalSource: String? = null
 ) {
     val current: Subtitle? get() = subtitles.getOrNull(index)
     val isCurrentBookmarked: Boolean get() = current?.id?.let { it in savedSubtitleIds } == true
@@ -136,7 +138,8 @@ class SpeechEvalViewModel @Inject constructor(
         contentRepository = contentRepository,
         tokenStore = tokenStore,
         scope = viewModelScope,
-        onToast = { _toast.value = it }
+        onToast = { _toast.value = it },
+        onPremiumWall = ::openPremiumModal
     )
 
     /** 查词弹层状态；null 关闭 */
@@ -276,6 +279,14 @@ class SpeechEvalViewModel @Inject constructor(
 
     // ---------- 句子收藏与标签/笔记（与精听页、句子本共享 SentenceCenter） ----------
 
+    fun openPremiumModal(source: String) {
+        _uiState.update { it.copy(premiumModalSource = source) }
+    }
+
+    fun dismissPremiumModal() {
+        _uiState.update { it.copy(premiumModalSource = null) }
+    }
+
     fun toggleCurrentSentenceBookmark() {
         val epId = episodeId.takeIf { it.isNotBlank() } ?: return
         val sub = _uiState.value.current ?: return
@@ -284,7 +295,7 @@ class SpeechEvalViewModel @Inject constructor(
                 _toast.value = "请先登录后收藏句子"
                 return@launch
             }
-            sentenceCenter.toggleSave(
+            val res = sentenceCenter.toggleSave(
                 episodeid = epId,
                 subtitleId = sub.id,
                 startTime = sub.start,
@@ -292,6 +303,17 @@ class SpeechEvalViewModel @Inject constructor(
                 enText = sub.textEn,
                 zhText = sub.textCn
             )
+            if (res is Result.Error) {
+                val wallSource = com.wxkzd.yuanlu.ui.components.PremiumModalScenarios.sourceFromQuotaError(
+                    httpCode = res.code,
+                    errorCode = res.errorCode,
+                    message = res.message,
+                    defaultOn403 = "sentence_quota"
+                )
+                if (wallSource != null) {
+                    openPremiumModal(wallSource)
+                }
+            }
         }
     }
 
@@ -673,7 +695,15 @@ class SpeechEvalViewModel @Inject constructor(
         viewModelScope.launch {
             when (val r = contentRepository.fetchTtsAudioUrl(text)) {
                 is Result.Success -> playUrl(r.data, PlaybackKind.AI)
-                is Result.Error -> _toast.value = r.message
+                is Result.Error -> {
+                    val wallSource = com.wxkzd.yuanlu.ui.components.PremiumModalScenarios.sourceFromQuotaError(
+                        httpCode = r.code,
+                        errorCode = r.errorCode,
+                        message = r.message,
+                        defaultOn403 = "dictionary_quota"
+                    )
+                    if (wallSource != null) openPremiumModal(wallSource) else _toast.value = r.message
+                }
                 Result.NetworkError -> _toast.value = "网络连接失败"
             }
         }
@@ -843,6 +873,14 @@ class SpeechEvalViewModel @Inject constructor(
         }
         player = null
         _uiState.update { if (it.playing != PlaybackKind.NONE) it.copy(playing = PlaybackKind.NONE) else it }
+    }
+
+    fun refreshQuotaOnResume() {
+        viewModelScope.launch {
+            if (!tokenStore.getToken().isNullOrBlank()) {
+                refreshQuota()
+            }
+        }
     }
 
     private suspend fun refreshQuota() {

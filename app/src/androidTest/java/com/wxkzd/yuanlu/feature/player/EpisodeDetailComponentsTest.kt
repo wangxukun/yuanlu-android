@@ -62,7 +62,8 @@ class EpisodeDetailComponentsTest {
 
     @Test
     fun transcript_preview_sheet_strips_speaker_tags_shows_page_count_and_upgrade_banner() {
-        var openedSubtitles = false
+        var subscribed = false
+        var closed = false
         val episode = Episode(
             episodeid = "ep-preview",
             title = "Fallback Episode Title",
@@ -88,23 +89,26 @@ class EpisodeDetailComponentsTest {
                     isLoading = false,
                     error = null,
                     onRetry = {},
-                    onViewOnlineSubtitles = { openedSubtitles = true },
-                    onClose = {}
+                    onSubscribe = { subscribed = true },
+                    onClose = { closed = true }
                 )
             }
         }
 
-        composeTestRule.onNodeWithText("The Daily · A5 双语文稿 · 约 3 页").assertIsDisplayed()
+        composeTestRule.onNodeWithText("文稿预览").assertIsDisplayed()
+        composeTestRule.onNodeWithText("远路播客 | The Daily").assertIsDisplayed()
         composeTestRule.onNodeWithText("Welcome back to the show.").assertIsDisplayed()
         composeTestRule.onNodeWithText("欢迎回到节目。").assertIsDisplayed()
         composeTestRule.onNodeWithText("文稿下载是会员专属").assertIsDisplayed()
+        composeTestRule.onNodeWithText("文稿 PDF 下载").assertIsDisplayed()
         assertEquals(
             0,
             composeTestRule.onAllNodesWithText("[SPEAKER_1]: 欢迎回到节目。").fetchSemanticsNodes().size
         )
 
-        composeTestRule.onNodeWithText("在线查看字幕").performScrollTo().performClick()
-        assertTrue(openedSubtitles)
+        composeTestRule.onNodeWithText("解锁下载").performScrollTo().performClick()
+        assertTrue(subscribed)
+        assertTrue(closed)
     }
 
     @Test

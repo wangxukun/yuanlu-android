@@ -59,7 +59,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,10 +105,14 @@ import com.wxkzd.yuanlu.ui.components.LoadingBox
  * 发音用独立 MediaPlayer 播词典音频（OSS/dictvoice），无可播地址时静默。
  */
 @Composable
-fun VocabularyScreen(viewModel: VocabularyViewModel) {
+fun VocabularyScreen(
+    viewModel: VocabularyViewModel,
+    onOpenSubscription: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var premiumModalSource by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(toast) {
         toast?.let {
@@ -153,7 +159,9 @@ fun VocabularyScreen(viewModel: VocabularyViewModel) {
                     onStartReview = viewModel::startReview,
                     onPlayUrl = ::playUrl,
                     onRequestDelete = viewModel::requestDelete,
-                    onToggleStatus = viewModel::toggleStatus
+                    onToggleStatus = viewModel::toggleStatus,
+                    onQuotaPrimaryClick = { premiumModalSource = "vocabulary_total" },
+                    onQuotaDailyClick = { premiumModalSource = "vocabulary_daily" }
                 )
             }
         }
@@ -179,6 +187,15 @@ fun VocabularyScreen(viewModel: VocabularyViewModel) {
                 containerColor = if (isDarkAppearance()) Ink800 else Color.White
             )
         }
+
+        // 生词本配额触墙弹窗（点击容量/今日额度条触发）
+        premiumModalSource?.let { source ->
+            com.wxkzd.yuanlu.ui.components.PremiumModalDialog(
+                source = source,
+                onDismiss = { premiumModalSource = null },
+                onSubscribe = onOpenSubscription
+            )
+        }
     }
 }
 
@@ -200,7 +217,9 @@ internal fun VocabularyListContent(
     onStartReview: () -> Unit,
     onPlayUrl: (String?) -> Unit,
     onRequestDelete: (VocabularyItem) -> Unit,
-    onToggleStatus: (VocabularyItem) -> Unit
+    onToggleStatus: (VocabularyItem) -> Unit,
+    onQuotaPrimaryClick: (() -> Unit)? = null,
+    onQuotaDailyClick: (() -> Unit)? = null
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -226,7 +245,9 @@ internal fun VocabularyListContent(
                     dailyLabel = "今日收藏生词",
                     dailyStatusText = state.quotaDailyText,
                     dailyUsed = state.todayAddedCount,
-                    dailyLimit = VocabularyUiState.FREE_VOCABULARY_DAILY_LIMIT
+                    dailyLimit = VocabularyUiState.FREE_VOCABULARY_DAILY_LIMIT,
+                    onPrimaryClick = onQuotaPrimaryClick,
+                    onDailyClick = onQuotaDailyClick
                 )
             }
         }

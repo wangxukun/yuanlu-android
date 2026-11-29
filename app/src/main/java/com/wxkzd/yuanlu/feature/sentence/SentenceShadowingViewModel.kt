@@ -48,6 +48,8 @@ data class SentenceShadowingUiState(
     val isBookmarked: Boolean = true,
     val isLooping: Boolean = false,
     val quotaLocked: Boolean = false,
+    /** 会员触墙弹窗场景键（review_eval_quota / sentence_quota / vocabulary_total / vocabulary_daily / dictionary_quota） */
+    val premiumModalSource: String? = null,
     /** 复用 SpeechEvalUiState 驱动 SpeechEvalCard（录音/结果/逐词诊断/扫光全复用） */
     val evalState: SpeechEvalUiState = SpeechEvalUiState(
         isLoading = false,
@@ -97,7 +99,8 @@ class SentenceShadowingViewModel @Inject constructor(
         contentRepository = contentRepository,
         tokenStore = tokenStore,
         scope = viewModelScope,
-        onToast = { _toast.value = it }
+        onToast = { _toast.value = it },
+        onPremiumWall = ::openPremiumModal
     )
     val wordSheet: StateFlow<WordSheetState?> get() = wordLookup.wordSheet
     val savedWords: StateFlow<Set<String>?> get() = wordLookup.savedWords
@@ -155,6 +158,10 @@ class SentenceShadowingViewModel @Inject constructor(
         }
     }
 
+    fun refreshQuotaOnResume() {
+        viewModelScope.launch { preflightQuota() }
+    }
+
     fun prevSentence() {
         val state = _uiState.value
         if (state.index <= 0 || state.evalState.phase == EvalPhase.EVALUATING) return
@@ -179,6 +186,14 @@ class SentenceShadowingViewModel @Inject constructor(
         _uiState.update { it.copy(isLooping = !it.isLooping) }
     }
 
+    fun openPremiumModal(source: String) {
+        _uiState.update { it.copy(premiumModalSource = source) }
+    }
+
+    fun dismissPremiumModal() {
+        _uiState.update { it.copy(premiumModalSource = null) }
+    }
+
     fun toggleBookmark() {
         val sentence = _uiState.value.currentSentence ?: return
         viewModelScope.launch {
@@ -196,7 +211,15 @@ class SentenceShadowingViewModel @Inject constructor(
                     _uiState.update { it.copy(isBookmarked = res.data) }
                     _toast.value = if (res.data) "已收藏该句子" else "已取消收藏"
                 }
-                is Result.Error -> _toast.value = res.message
+                is Result.Error -> {
+                    val wallSource = com.wxkzd.yuanlu.ui.components.PremiumModalScenarios.sourceFromQuotaError(
+                        httpCode = res.code,
+                        errorCode = res.errorCode,
+                        message = res.message,
+                        defaultOn403 = "sentence_quota"
+                    )
+                    if (wallSource != null) openPremiumModal(wallSource) else _toast.value = res.message
+                }
                 Result.NetworkError -> _toast.value = "网络错误，请重试"
             }
         }
@@ -217,7 +240,17 @@ class SentenceShadowingViewModel @Inject constructor(
         viewModelScope.launch {
             when (val res = contentRepository.fetchTtsAudioUrl(sub.textEn)) {
                 is Result.Success -> playStream(res.data, PlaybackKind.AI, rate = 1f, startMs = 0, endMs = 0, loopEnabled = false)
-                else -> {
+                is Result.Error -> {
+                    updateEvalState { it.copy(playing = PlaybackKind.NONE) }
+                    val wallSource = com.wxkzd.yuanlu.ui.components.PremiumModalScenarios.sourceFromQuotaError(
+                        httpCode = res.code,
+                        errorCode = res.errorCode,
+                        message = res.message,
+                        defaultOn403 = "dictionary_quota"
+                    )
+                    if (wallSource != null) openPremiumModal(wallSource) else _toast.value = res.message
+                }
+                Result.NetworkError -> {
                     updateEvalState { it.copy(playing = PlaybackKind.NONE) }
                     _toast.value = "AI 朗读音频获取失败"
                 }

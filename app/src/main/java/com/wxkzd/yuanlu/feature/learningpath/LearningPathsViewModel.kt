@@ -42,6 +42,7 @@ data class LearningPathsUiState(
     val isAiDialogOpen: Boolean = false,
     val isAiGenerating: Boolean = false,
     /** PRO 会员权益提示弹窗（配额超限 / AI 生成） */
+    val proPromptSource: String? = null,
     val proPromptTitle: String? = null,
     val proPromptMessage: String? = null
 ) {
@@ -108,6 +109,7 @@ class LearningPathsViewModel @Inject constructor(
         if (!s.isPremium && s.myPaths.size >= FREE_PATH_LIMIT) {
             _uiState.update {
                 it.copy(
+                    proPromptSource = "path_quota",
                     proPromptTitle = "免费路径配额已满",
                     proPromptMessage = "免费用户最多创建 $FREE_PATH_LIMIT 条学习路径（当前已有 ${s.myPaths.size} 条），升级 PRO 解锁无限路径。"
                 )
@@ -127,6 +129,7 @@ class LearningPathsViewModel @Inject constructor(
         if (!_uiState.value.isPremium) {
             _uiState.update {
                 it.copy(
+                    proPromptSource = "path_ai_generate",
                     proPromptTitle = "PRO 专属 · AI 生成路径",
                     proPromptMessage = "输入你想学习的主题，AI 将自动筛选匹配剧集并编排专属学习路径。升级 PRO 即可解锁。"
                 )
@@ -142,7 +145,7 @@ class LearningPathsViewModel @Inject constructor(
     }
 
     fun dismissProPrompt() {
-        _uiState.update { it.copy(proPromptTitle = null, proPromptMessage = null) }
+        _uiState.update { it.copy(proPromptSource = null, proPromptTitle = null, proPromptMessage = null) }
     }
 
     /**
@@ -178,6 +181,7 @@ class LearningPathsViewModel @Inject constructor(
                             it.copy(
                                 isAiGenerating = false,
                                 isAiDialogOpen = false,
+                                proPromptSource = "path_ai_generate",
                                 proPromptTitle = "PRO 专属 · AI 生成路径",
                                 proPromptMessage = result.message.ifBlank {
                                     "AI 生成学习路径为 PRO 会员专属功能，升级 PRO 即可解锁。"
@@ -252,6 +256,7 @@ class LearningPathsViewModel @Inject constructor(
                                 isSubmitting = false,
                                 isCreateDialogOpen = false,
                                 prefilledCreateName = "",
+                                proPromptSource = "path_quota",
                                 proPromptTitle = "免费路径配额已满",
                                 proPromptMessage = result.message.ifBlank {
                                     "免费用户最多创建 $FREE_PATH_LIMIT 条学习路径，升级 PRO 解锁无限路径。"

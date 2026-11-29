@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,10 +30,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
@@ -61,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -134,7 +138,11 @@ fun SpeechEvalCard(
     isLooping: Boolean = false,
     onToggleLoop: (() -> Unit)? = null,
     /** 是否使用衬线字体渲染英文原句（影子跟读对齐小程序 font-serif） */
-    useSerifFont: Boolean = false
+    useSerifFont: Boolean = false,
+    /** 今日免费评测配额已用完：录音区切换为微信小程序同款琥珀虚线锁圆 +「解锁无限评测」胶囊 */
+    isQuotaExhausted: Boolean = false,
+    /** 点击配额锁定圆或「解锁无限评测」胶囊回调（通常弹出 review_eval_quota 触墙弹窗） */
+    onQuotaLockedClick: (() -> Unit)? = null
 ) {
     val subtitle = state.current ?: return
 
@@ -255,6 +263,8 @@ fun SpeechEvalCard(
                     RecordingSection(
                         phase = frontPhase,
                         amplitudes = state.amplitudes,
+                        isQuotaExhausted = isQuotaExhausted,
+                        onQuotaLockedClick = onQuotaLockedClick,
                         onToggleRecording = onToggleRecording
                     )
                 } else {
@@ -588,14 +598,16 @@ private fun BlindRevealPill(masked: Boolean, onClick: () -> Unit) {
 private fun RecordingSection(
     phase: EvalPhase,
     amplitudes: List<Int>,
+    isQuotaExhausted: Boolean,
+    onQuotaLockedClick: (() -> Unit)?,
     onToggleRecording: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth()
     ) {
-        when (phase) {
-            EvalPhase.EVALUATING -> {
+        when {
+            phase == EvalPhase.EVALUATING -> {
                 Spacer(modifier = Modifier.height(24.dp))
                 CircularProgressIndicator()
                 Spacer(modifier = Modifier.height(12.dp))
@@ -606,7 +618,7 @@ private fun RecordingSection(
                 )
                 Spacer(modifier = Modifier.height(24.dp))
             }
-            EvalPhase.RECORDING -> {
+            phase == EvalPhase.RECORDING -> {
                 Spacer(modifier = Modifier.height(20.dp))
                 AmplitudeBars(amplitudes = amplitudes)
                 Spacer(modifier = Modifier.height(20.dp))
@@ -616,6 +628,11 @@ private fun RecordingSection(
                     text = "点击停止并评测",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error
+                )
+            }
+            isQuotaExhausted -> {
+                QuotaLockedRecordingArea(
+                    onClick = { onQuotaLockedClick?.invoke() ?: onToggleRecording() }
                 )
             }
             else -> {
@@ -634,6 +651,106 @@ private fun RecordingSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+/**
+ * 微信小程序同款语音评测免费次数用完锁定态：
+ * 暖米色底 + 琥珀虚线圆框锁图标 +「今日免费跟读评测已用完」+ 引导副文案 +「∞ 解锁无限评测」胶囊。
+ */
+@Composable
+private fun QuotaLockedRecordingArea(onClick: () -> Unit) {
+    val isDark = isDarkAppearance()
+    val circleFill = if (isDark) Color(0xFF332917) else Color(0xFFFEF9EE)
+    val dashColor = if (isDark) Color(0xFFB48238) else Color(0xFFE8C68E)
+    val accentInk = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
+        ) {
+            Canvas(modifier = Modifier.size(88.dp)) {
+                val strokePx = 2.dp.toPx()
+                val radius = (size.minDimension - strokePx) / 2f
+                drawCircle(color = circleFill, radius = radius)
+                drawCircle(
+                    color = dashColor,
+                    radius = radius,
+                    style = Stroke(
+                        width = strokePx,
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(6.dp.toPx(), 4.dp.toPx()),
+                            0f
+                        )
+                    )
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = "今日免费跟读评测已用完",
+                tint = accentInk,
+                modifier = Modifier.size(34.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+            text = "今日免费跟读评测已用完",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+            text = "升级会员解锁无限评测，把每个弱音磨到满分",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Surface(
+            color = circleFill,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, dashColor),
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onClick)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AllInclusive,
+                    contentDescription = null,
+                    tint = accentInk,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "解锁无限评测",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentInk
+                )
             }
         }
     }

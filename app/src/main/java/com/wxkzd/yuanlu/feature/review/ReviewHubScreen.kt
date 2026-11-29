@@ -63,7 +63,8 @@ fun ReviewHubScreen(
     onOpenPractice: () -> Unit,
     onOpenLeaderboard: () -> Unit,
     onOpenSpeechEval: (episodeid: String, subtitleId: Int?) -> Unit,
-    onGoDiscover: () -> Unit
+    onGoDiscover: () -> Unit,
+    onOpenSubscription: () -> Unit = {}
 ) {
     var activeSubTab by rememberSaveable { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -124,19 +125,24 @@ fun ReviewHubScreen(
         }
 
         when (activeSubTab) {
-            0 -> VocabularyScreen(viewModel = vocabularyViewModel)
+            0 -> VocabularyScreen(
+                viewModel = vocabularyViewModel,
+                onOpenSubscription = onOpenSubscription
+            )
             1 -> SentenceNotebookScreen(
                 viewModel = sentenceViewModel,
                 onStartDeck = onOpenSentenceDeck,
                 onOpenEpisode = onOpenEpisode,
                 onOpenShadowing = onOpenSentenceShadowing,
-                onGoDiscover = onGoDiscover
+                onGoDiscover = onGoDiscover,
+                onOpenSubscription = onOpenSubscription
             )
             2 -> PronunciationNotebookBody(
                 viewModel = pronunciationViewModel,
                 onOpenPractice = onOpenPractice,
                 onOpenLeaderboard = onOpenLeaderboard,
-                onOpenSpeechEval = onOpenSpeechEval
+                onOpenSpeechEval = onOpenSpeechEval,
+                onOpenSubscription = onOpenSubscription
             )
         }
     }
