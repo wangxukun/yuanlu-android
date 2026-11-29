@@ -230,7 +230,8 @@ fun ProfileScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                IcpFilingFooter()
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
 

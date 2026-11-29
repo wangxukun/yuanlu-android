@@ -98,6 +98,10 @@ kotlin {
     jvmToolchain(17)
 }
 
+base {
+    archivesName.set("yuanlu-v${android.defaultConfig.versionName}")
+}
+
 dependencies {
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)

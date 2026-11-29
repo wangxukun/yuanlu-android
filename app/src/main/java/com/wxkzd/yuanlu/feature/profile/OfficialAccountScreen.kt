@@ -50,10 +50,59 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wxkzd.yuanlu.BuildConfig
 import com.wxkzd.yuanlu.R
 import kotlinx.coroutines.launch
+
+internal const val ICP_FILING_NUMBER = "滇ICP备2023001663号-4A"
+internal const val MIIT_BEIAN_URL = "https://beian.miit.gov.cn/"
+
+internal fun openMiitBeian(context: Context) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MIIT_BEIAN_URL)))
+    }.onFailure {
+        Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+internal fun IcpFilingFooter(
+    showVersion: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (showVersion) {
+            Text(
+                text = "远路 v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center
+            )
+        }
+        Text(
+            text = "ICP备案号：$ICP_FILING_NUMBER",
+            style = MaterialTheme.typography.labelSmall.copy(
+                textDecoration = TextDecoration.Underline
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { openMiitBeian(context) }
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
 
 /**
  * 关注公众号 / 关于远路播客页（1:1 复刻微信小程序 pages/about/index）：
@@ -323,7 +372,9 @@ fun OfficialAccountScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                IcpFilingFooter(showVersion = true)
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
 
