@@ -21,6 +21,7 @@ class SettingsStore @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     private val THEME_KEY = intPreferencesKey("theme_mode")
+    private val IGNORED_UPDATE_VERSION_CODE_KEY = intPreferencesKey("ignored_update_version_code")
 
     val themeModeFlow: Flow<ThemeMode> = context.settingsDataStore.data.map { preferences ->
         when (preferences[THEME_KEY]) {
@@ -30,6 +31,10 @@ class SettingsStore @Inject constructor(
         }
     }
 
+    val ignoredUpdateVersionCodeFlow: Flow<Int> = context.settingsDataStore.data.map { preferences ->
+        preferences[IGNORED_UPDATE_VERSION_CODE_KEY] ?: 0
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.settingsDataStore.edit { preferences ->
             preferences[THEME_KEY] = when (mode) {
@@ -37,6 +42,12 @@ class SettingsStore @Inject constructor(
                 ThemeMode.LIGHT -> 1
                 ThemeMode.DARK -> 2
             }
+        }
+    }
+
+    suspend fun setIgnoredUpdateVersionCode(versionCode: Int) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[IGNORED_UPDATE_VERSION_CODE_KEY] = versionCode
         }
     }
 }

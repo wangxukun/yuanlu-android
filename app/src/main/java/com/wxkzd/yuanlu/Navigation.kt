@@ -60,6 +60,7 @@ import com.wxkzd.yuanlu.feature.voice.SpeechEvalRoute
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularyReviewScreen
 import com.wxkzd.yuanlu.feature.vocabulary.VocabularyViewModel
 import com.wxkzd.yuanlu.theme.ThemeMode
+import com.wxkzd.yuanlu.ui.components.AppUpdateDialog
 import com.wxkzd.yuanlu.ui.components.LocalPremiumModalTracker
 import com.wxkzd.yuanlu.ui.main.MainScreen
 
@@ -79,6 +80,11 @@ fun MainNavigation(
     val showLoginSheet by appViewModel.showLoginSheet.collectAsStateWithLifecycle()
     val themeMode by appViewModel.themeMode.collectAsStateWithLifecycle()
     val unreadNotificationCount by appViewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+    val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        appViewModel.checkUpdateOnLaunch()
+    }
 
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         appViewModel.onForeground()
@@ -97,6 +103,10 @@ fun MainNavigation(
             unreadNotificationCount = unreadNotificationCount,
             onTrackVisit = appViewModel::trackVisit,
             onTrackConversion = appViewModel::trackConversion,
+            isCheckingUpdate = updateState.isChecking,
+            updateMessage = updateState.snackbarMessage,
+            onCheckUpdate = appViewModel::checkUpdateManually,
+            onConsumeUpdateMessage = appViewModel::consumeUpdateSnackbar,
             pendingDeepLink = pendingDeepLink
         )
     }
@@ -104,6 +114,17 @@ fun MainNavigation(
     // 全局登录弹层（对齐 Web 的全局 ModalProvider），登录成功由 AppViewModel 自动收起
     if (showLoginSheet && isLoggedIn == false) {
         LoginSheet(onDismiss = appViewModel::hideLogin)
+    }
+
+    // 全局应用更新弹窗（冷启动静默检查 / 关于页手动检查共用）
+    updateState.dialogState?.let { dialogState ->
+        AppUpdateDialog(
+            state = dialogState,
+            onStartDownload = appViewModel::startUpdateDownload,
+            onCancelDownload = appViewModel::cancelUpdateDownload,
+            onIgnoreVersion = appViewModel::ignoreUpdateVersion,
+            onDismiss = appViewModel::dismissUpdateDialog
+        )
     }
 }
 
@@ -116,6 +137,10 @@ private fun AppNavHost(
     unreadNotificationCount: Int = 0,
     onTrackVisit: (String) -> Unit = {},
     onTrackConversion: (String, String, Map<String, String>?) -> Unit = { _, _, _ -> },
+    isCheckingUpdate: Boolean = false,
+    updateMessage: String? = null,
+    onCheckUpdate: () -> Unit = {},
+    onConsumeUpdateMessage: () -> Unit = {},
     pendingDeepLink: MutableState<Uri?> = mutableStateOf(null)
 ) {
     val backStack = rememberNavBackStack(Main)
@@ -293,7 +318,11 @@ private fun AppNavHost(
                 entry<OfficialAccountNav> {
                     com.wxkzd.yuanlu.feature.profile.OfficialAccountScreen(
                         onBack = { back() },
-                        onOpenContact = { open(ContactSupportNav) }
+                        onOpenContact = { open(ContactSupportNav) },
+                        isCheckingUpdate = isCheckingUpdate,
+                        updateMessage = updateMessage,
+                        onCheckUpdate = onCheckUpdate,
+                        onConsumeUpdateMessage = onConsumeUpdateMessage
                     )
                 }
                 // 帮助与支持 / 联系我们（复刻小程序 pages/contact/index）

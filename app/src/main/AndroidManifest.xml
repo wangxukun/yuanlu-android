@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 语音评测：跟读录音（运行时申请） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 应用内更新：下载签名 APK 后调起系统安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".YuanluApplication"

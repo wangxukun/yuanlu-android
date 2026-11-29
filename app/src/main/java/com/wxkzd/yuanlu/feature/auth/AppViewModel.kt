@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.analytics.AnalyticsTracker
 import com.wxkzd.yuanlu.core.auth.TokenStore
 import com.wxkzd.yuanlu.core.datastore.SettingsStore
+import com.wxkzd.yuanlu.core.update.AppUpdateManager
+import com.wxkzd.yuanlu.core.update.AppUpdateUiState
 import com.wxkzd.yuanlu.feature.notifications.NotificationsCenter
 import com.wxkzd.yuanlu.theme.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,7 +29,8 @@ class AppViewModel @Inject constructor(
     tokenStore: TokenStore,
     private val settingsStore: SettingsStore,
     private val notificationsCenter: NotificationsCenter,
-    private val analyticsTracker: AnalyticsTracker
+    private val analyticsTracker: AnalyticsTracker,
+    private val appUpdateManager: AppUpdateManager
 ) : ViewModel() {
 
     /** null = DataStore 尚未发出首个值（冷启动），避免误闪游客视图 */
@@ -42,6 +45,8 @@ class AppViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
 
     val unreadNotificationCount: StateFlow<Int> = notificationsCenter.unreadCount
+
+    val updateState: StateFlow<AppUpdateUiState> = appUpdateManager.state
 
     private var lastLoggedIn: Boolean? = null
     private var isInForeground: Boolean = true
@@ -117,6 +122,34 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch {
             settingsStore.setThemeMode(mode)
         }
+    }
+
+    fun checkUpdateOnLaunch() {
+        appUpdateManager.checkOnLaunch()
+    }
+
+    fun checkUpdateManually() {
+        appUpdateManager.checkManually()
+    }
+
+    fun startUpdateDownload() {
+        appUpdateManager.startDownload()
+    }
+
+    fun cancelUpdateDownload() {
+        appUpdateManager.cancelDownload()
+    }
+
+    fun ignoreUpdateVersion() {
+        appUpdateManager.ignoreCurrentVersion()
+    }
+
+    fun dismissUpdateDialog() {
+        appUpdateManager.dismissDialog()
+    }
+
+    fun consumeUpdateSnackbar() {
+        appUpdateManager.consumeSnackbarMessage()
     }
 
     override fun onCleared() {

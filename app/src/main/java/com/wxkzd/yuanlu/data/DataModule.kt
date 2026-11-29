@@ -1,10 +1,18 @@
 package com.wxkzd.yuanlu.data
 
+import android.content.Context
+import com.wxkzd.yuanlu.BuildConfig
 import com.wxkzd.yuanlu.core.auth.TokenSource
 import com.wxkzd.yuanlu.core.auth.TokenStore
+import com.wxkzd.yuanlu.core.datastore.SettingsStore
 import com.wxkzd.yuanlu.core.media.ListeningTimeReporter
 import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.media.ProgressReporter
+import com.wxkzd.yuanlu.core.update.AppUpdateApi
+import com.wxkzd.yuanlu.core.update.AppUpdateManager
+import com.wxkzd.yuanlu.core.update.OkHttpApkBinaryDownloader
+import com.wxkzd.yuanlu.core.update.UpdatePreferences
+import com.wxkzd.yuanlu.core.update.UpdateVersionFetcher
 import com.wxkzd.yuanlu.data.remote.AuthApi
 import com.wxkzd.yuanlu.data.remote.ContentApi
 import com.wxkzd.yuanlu.data.remote.SpeechApi
@@ -17,11 +25,14 @@ import com.wxkzd.yuanlu.domain.repository.SpeechRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import retrofit2.Retrofit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import retrofit2.Retrofit
+import java.io.File
 import javax.inject.Singleton
 
 @Module
@@ -72,6 +83,50 @@ object DataModule {
     @Singleton
     fun provideSpeechRepository(api: SpeechApi): SpeechRepository {
         return SpeechRepositoryImpl(api)
+    }
+
+    @Provides
+    @Singleton
+    fun provideAppUpdateApi(retrofit: Retrofit): AppUpdateApi {
+        return retrofit.create(AppUpdateApi::class.java)
+    }
+
+    @Provides
+    @Singleton
+    fun provideAppUpdateManager(
+        @ApplicationContext context: Context,
+        api: AppUpdateApi,
+        settingsStore: SettingsStore
+    ): AppUpdateManager {
+        val fetcher = object : UpdateVersionFetcher {
+            override suspend fun fetchLatest(currentVersionCode: Int) =
+                api.getLatestVersion(
+                    platform = "android",
+                    currentVersionCode = currentVersionCode
+                ).let { resp ->
+                    if (!resp.success) {
+                        throw IllegalStateException(resp.error ?: "版本查询失败")
+                    }
+                    resp.data?.toDomain()
+                }
+        }
+        val prefs = object : UpdatePreferences {
+            override suspend fun getIgnoredVersionCode(): Int =
+                settingsStore.ignoredUpdateVersionCodeFlow.first()
+
+            override suspend fun setIgnoredVersionCode(versionCode: Int) {
+                settingsStore.setIgnoredUpdateVersionCode(versionCode)
+            }
+        }
+        return AppUpdateManager(
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            updatesDir = File(context.cacheDir, "updates"),
+            versionFetcher = fetcher,
+            downloader = OkHttpApkBinaryDownloader(),
+            preferences = prefs,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        )
     }
 
     /** 应用级进度上报器：观察全局播放状态流，防抖上报 listening_history 并落本地缓存 */
