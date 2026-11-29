@@ -787,7 +787,7 @@ private fun ResultSection(
 
         if (result.words.isEmpty()) {
             Text(
-                text = "本句未返回逐词明细",
+                text = if (state.historyDetailLocked) "逐词音素诊断明细为会员专属，升级会员查看完整报告" else "本句未返回逐词明细",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.auth.TokenStore
 import com.wxkzd.yuanlu.core.datastore.PracticeSettingsStore
 import com.wxkzd.yuanlu.core.datastore.SettingsStore
+import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.core.recorder.WavRecorder
 import com.wxkzd.yuanlu.domain.model.EvalPhase
@@ -17,6 +18,7 @@ import com.wxkzd.yuanlu.domain.model.SpeechEvalResult
 import com.wxkzd.yuanlu.domain.model.SpeechPracticeRecord
 import com.wxkzd.yuanlu.domain.model.Subtitle
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
+import com.wxkzd.yuanlu.domain.repository.SpeechQuotaInfo
 import com.wxkzd.yuanlu.domain.repository.SpeechRepository
 import com.wxkzd.yuanlu.feature.pronunciation.PronunciationUtils
 import com.wxkzd.yuanlu.feature.sentence.SentenceCenter
@@ -70,7 +72,11 @@ data class SpeechEvalUiState(
     val savedSubtitleIds: Set<Int> = emptySet(),
     val pendingBookmarkIds: Set<Int> = emptySet(),
     val editingSentence: SavedSentence? = null,
-    val isSavingSentenceMeta: Boolean = false
+    val isSavingSentenceMeta: Boolean = false,
+    /** learn 场景日池配额快照（以 exhausted 决定能否提交，used=5 缓冲期仍可提交；会员 isPremium=true/remaining=null） */
+    val quota: SpeechQuotaInfo? = null,
+    /** 历史明细 403（会员专属）vs 404（旧记录无明细）区分标记 */
+    val historyDetailLocked: Boolean = false
 ) {
     val current: Subtitle? get() = subtitles.getOrNull(index)
     val isCurrentBookmarked: Boolean get() = current?.id?.let { it in savedSubtitleIds } == true
@@ -106,6 +112,7 @@ class SpeechEvalViewModel @Inject constructor(
     private val appSettingsStore: SettingsStore,
     private val tokenStore: TokenStore,
     private val sentenceCenter: SentenceCenter,
+    private val playerController: PlayerController,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -214,6 +221,7 @@ class SpeechEvalViewModel @Inject constructor(
         viewModelScope.launch {
             if (!tokenStore.getToken().isNullOrBlank()) {
                 sentenceCenter.loadEpisodeKeys(episodeId)
+                refreshQuota()
             }
         }
         // 剧集标题仅供查词弹层底栏"来源"展示，静默失败不影响练习
@@ -395,11 +403,17 @@ class SpeechEvalViewModel @Inject constructor(
                         if (live.current?.id == subtitleId &&
                             live.result?.recognitionId == record.recognitionid
                         ) {
-                            _uiState.update { it.copy(result = merged) }
+                            _uiState.update { it.copy(result = merged, historyDetailLocked = false) }
                         }
                     }
                 }
-                else -> Unit // 静默降级：旧记录无明细时保持基础结果（文案兜底）
+                is Result.Error -> {
+                    // 区分 403（会员专属历史明细）与 404（旧记录无深度明细）
+                    if (detail.code == 403 && _uiState.value.current?.id == subtitleId) {
+                        _uiState.update { it.copy(historyDetailLocked = true) }
+                    }
+                }
+                else -> Unit
             }
         }
     }
@@ -439,7 +453,8 @@ class SpeechEvalViewModel @Inject constructor(
                 result = restored,
                 selectedWordIndex = null,
                 amplitudes = emptyList(),
-                blindRevealed = false
+                blindRevealed = false,
+                historyDetailLocked = false
             )
         }
         if (restored == null) restoreFromHistory(target.id)
@@ -481,10 +496,16 @@ class SpeechEvalViewModel @Inject constructor(
 
     // ---------- 录音与评测 ----------
 
-    /** 开始录音（UI 层已确保 RECORD_AUDIO 授权） */
+    /** 开始录音（UI 层已确保 RECORD_AUDIO 授权；仅当 learn 日池 exhausted=true 时拦截，保留服务端 +1 缓冲） */
     fun startRecording() {
-        if (_uiState.value.phase == EvalPhase.RECORDING || _uiState.value.phase == EvalPhase.EVALUATING) return
+        val state = _uiState.value
+        if (state.phase == EvalPhase.RECORDING || state.phase == EvalPhase.EVALUATING) return
+        if (state.quota?.exhausted == true) {
+            _toast.value = "今日免费评测次数已用完，升级会员解锁无限次评测"
+            return
+        }
         stopPlayback()
+        pauseMainPlayerIfNeeded()
         advanceJob?.cancel()
         val rec = WavRecorder { amplitude ->
             _uiState.update { state ->
@@ -526,7 +547,7 @@ class SpeechEvalViewModel @Inject constructor(
                         .absolutePath
                 }.getOrNull()
             }
-            when (val r = speechRepository.evaluate(episodeId, sub.id, sub.textEn, wav)) {
+            when (val r = speechRepository.evaluateWithScenario(episodeId, sub.id, sub.textEn, wav, scenario = "learn")) {
                 is Result.Success -> {
                     val evaluated = r.data.copy(userAudioPath = localPath)
                     // 按句缓存最近一次结果：切句返回时恢复"回放我的发音"与逐词/音素明细
@@ -550,13 +571,22 @@ class SpeechEvalViewModel @Inject constructor(
                             selectedWordIndex = null,
                             // 盲读模式：新一轮评测结果产出即揭示原文对照（Web 同口径）
                             blindRevealed = true,
+                            historyDetailLocked = false,
                             records = it.records + newRecord
                         )
                     }
+                    launch { refreshQuota() }
                     maybeAutoAdvance(evaluated.overallScore)
                 }
                 is Result.Error -> {
-                    _uiState.update { it.copy(phase = EvalPhase.IDLE) }
+                    _uiState.update { s ->
+                        s.copy(
+                            phase = EvalPhase.IDLE,
+                            quota = if (r.code == 403) {
+                                (s.quota ?: SpeechQuotaInfo()).copy(exhausted = true)
+                            } else s.quota
+                        )
+                    }
                     _toast.value = r.message
                 }
                 Result.NetworkError -> {
@@ -748,6 +778,7 @@ class SpeechEvalViewModel @Inject constructor(
         speed: Float = 1f
     ) {
         stopPlayback()
+        pauseMainPlayerIfNeeded()
         val mp = MediaPlayer()
         player = mp
         try {
@@ -812,6 +843,19 @@ class SpeechEvalViewModel @Inject constructor(
         }
         player = null
         _uiState.update { if (it.playing != PlaybackKind.NONE) it.copy(playing = PlaybackKind.NONE) else it }
+    }
+
+    private suspend fun refreshQuota() {
+        when (val q = speechRepository.getSpeechQuota("learn")) {
+            is Result.Success -> _uiState.update { it.copy(quota = q.data) }
+            else -> Unit
+        }
+    }
+
+    private fun pauseMainPlayerIfNeeded() {
+        if (playerController.playerState.value.isPlaying) {
+            playerController.togglePlayPause()
+        }
     }
 
     override fun onCleared() {

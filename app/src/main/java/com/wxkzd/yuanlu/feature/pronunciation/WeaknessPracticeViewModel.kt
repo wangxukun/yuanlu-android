@@ -6,12 +6,14 @@ import android.media.MediaPlayer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.datastore.PracticeSettingsStore
+import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.core.recorder.WavRecorder
 import com.wxkzd.yuanlu.domain.model.EvalPhase
 import com.wxkzd.yuanlu.domain.model.SpeechEvalResult
 import com.wxkzd.yuanlu.domain.model.WeakSentenceRecord
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
+import com.wxkzd.yuanlu.domain.repository.SpeechQuotaInfo
 import com.wxkzd.yuanlu.domain.repository.SpeechRepository
 import com.wxkzd.yuanlu.feature.voice.PlaybackKind
 import com.wxkzd.yuanlu.feature.voice.SpeechEvalUiState
@@ -42,7 +44,9 @@ data class WeaknessPracticeUiState(
     /** 已达标题目下标集（score ≥ 弱项分数线，顶栏"已达标"徽章依据） */
     val completed: Set<Int> = emptySet(),
     /** 复用语音评测卡的卡片态（subtitles = 弱项句子伪字幕，audioUrl = 当前集直链） */
-    val card: SpeechEvalUiState = SpeechEvalUiState()
+    val card: SpeechEvalUiState = SpeechEvalUiState(),
+    /** review 场景日池配额快照（以 exhausted 决定能否提交） */
+    val quota: SpeechQuotaInfo? = null
 ) {
     val current: WeakSentenceRecord? get() = records.getOrNull(index)
     val isLast: Boolean get() = index == records.lastIndex
@@ -61,6 +65,7 @@ class WeaknessPracticeViewModel @Inject constructor(
     private val speechRepository: SpeechRepository,
     private val contentRepository: ContentRepository,
     private val practiceSettingsStore: PracticeSettingsStore,
+    private val playerController: PlayerController,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -88,6 +93,7 @@ class WeaknessPracticeViewModel @Inject constructor(
     fun load() {
         _uiState.update { WeaknessPracticeUiState(card = it.card) }
         viewModelScope.launch {
+            launch { refreshReviewQuota() }
             when (val r = speechRepository.getWeakErrors()) {
                 is Result.Success -> {
                     val records = r.data
@@ -207,10 +213,16 @@ class WeaknessPracticeViewModel @Inject constructor(
     // ---------- 录音与评测 ----------
 
     fun startRecording() {
-        if (_uiState.value.card.phase == EvalPhase.RECORDING ||
-            _uiState.value.card.phase == EvalPhase.EVALUATING
+        val state = _uiState.value
+        if (state.card.phase == EvalPhase.RECORDING ||
+            state.card.phase == EvalPhase.EVALUATING
         ) return
+        if (state.quota?.exhausted == true) {
+            _toast.value = "今日免费评测次数已用完，升级会员解锁无限次评测"
+            return
+        }
         stopPlayback()
+        pauseMainPlayerIfNeeded()
         val rec = WavRecorder { amplitude ->
             updateCard { it.copy(amplitudes = (it.amplitudes + amplitude).takeLast(28)) }
         }
@@ -250,7 +262,7 @@ class WeaknessPracticeViewModel @Inject constructor(
                 }.getOrNull()
             }
             val sub = record.toSubtitle()
-            when (val r = speechRepository.evaluate(record.episodeid.orEmpty(), sub.id, sub.textEn, wav)) {
+            when (val r = speechRepository.evaluateWithScenario(record.episodeid.orEmpty(), sub.id, sub.textEn, wav, scenario = "review")) {
                 is Result.Success -> {
                     val evaluated = r.data.copy(userAudioPath = localPath)
                     // 达标标记（Web 硬编码 80，此处用可配置弱项分数线，默认同 80）
@@ -267,9 +279,15 @@ class WeaknessPracticeViewModel @Inject constructor(
                             )
                         )
                     }
+                    launch { refreshReviewQuota() }
                 }
                 is Result.Error -> {
-                    updateCard { it.copy(phase = EvalPhase.IDLE) }
+                    _uiState.update { s ->
+                        s.copy(
+                            card = s.card.copy(phase = EvalPhase.IDLE),
+                            quota = if (r.code == 403) (s.quota ?: SpeechQuotaInfo()).copy(exhausted = true) else s.quota
+                        )
+                    }
                     _toast.value = r.message
                 }
                 Result.NetworkError -> {
@@ -423,6 +441,7 @@ class WeaknessPracticeViewModel @Inject constructor(
         speed: Float = 1f
     ) {
         stopPlayback()
+        pauseMainPlayerIfNeeded()
         val mp = MediaPlayer()
         player = mp
         try {
@@ -479,6 +498,19 @@ class WeaknessPracticeViewModel @Inject constructor(
         }
         player = null
         updateCard { if (it.playing != PlaybackKind.NONE) it.copy(playing = PlaybackKind.NONE) else it }
+    }
+
+    private suspend fun refreshReviewQuota() {
+        when (val q = speechRepository.getSpeechQuota("review")) {
+            is Result.Success -> _uiState.update { it.copy(quota = q.data) }
+            else -> Unit
+        }
+    }
+
+    private fun pauseMainPlayerIfNeeded() {
+        if (playerController.playerState.value.isPlaying) {
+            playerController.togglePlayPause()
+        }
     }
 
     override fun onCleared() {

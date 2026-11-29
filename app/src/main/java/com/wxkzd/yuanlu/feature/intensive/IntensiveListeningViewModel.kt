@@ -69,7 +69,11 @@ data class IntensiveUiState(
     val quickTagBannerSentence: SavedSentence? = null,
     /** 正在编辑标签/笔记的句子（非空弹出 SentenceTagDrawer） */
     val editingSentence: SavedSentence? = null,
-    val isSavingSentenceMeta: Boolean = false
+    val isSavingSentenceMeta: Boolean = false,
+    /** 当前是否为游客态（用于 180 秒试听边界拦截与登录后自动恢复全量字幕/音频） */
+    val isGuest: Boolean = false,
+    /** 游客触发 180 秒试听上限（弹出登录引导弹窗） */
+    val guestLimitReached: Boolean = false
 )
 
 /**
@@ -128,6 +132,39 @@ class IntensiveListeningViewModel @Inject constructor(
     val wordSheet: StateFlow<WordSheetState?> get() = wordLookup.wordSheet
 
     init {
+        // 监听登录态：游客登录成功后自动恢复完整字幕与完整音频（对齐小程序登录后无缝恢复）
+        viewModelScope.launch {
+            tokenStore.tokenFlow.collect { token ->
+                val guest = token.isNullOrBlank()
+                val wasGuest = _uiState.value.isGuest
+                _uiState.update {
+                    it.copy(
+                        isGuest = guest,
+                        guestLimitReached = if (!guest) false else it.guestLimitReached
+                    )
+                }
+                val epId = loadedEpisodeId
+                if (wasGuest && !guest && epId != null) {
+                    reloadAfterLogin(epId)
+                }
+            }
+        }
+
+        // 游客 180 秒试听边界（B5-1 客户端拦截）：到达 180s 自动暂停并触发登录引导
+        viewModelScope.launch {
+            playerController.playerState
+                .map { Triple(it.currentEpisode?.episodeid, it.isPlaying, it.currentPosition) }
+                .distinctUntilChanged()
+                .collect { (activeId, isPlaying, posMs) ->
+                    val epId = loadedEpisodeId ?: return@collect
+                    if (_uiState.value.isGuest && isPlaying && activeId == epId && posMs >= GUEST_PREVIEW_LIMIT_MS) {
+                        playerController.pause()
+                        playerController.seekTo(GUEST_PREVIEW_LIMIT_MS)
+                        _uiState.update { it.copy(guestLimitReached = true) }
+                    }
+                }
+        }
+
         // 订阅全局句子收藏中心：与语音评测页、句子本共享同一状态源
         viewModelScope.launch {
             sentenceCenter.savedSubtitleIdsByEpisode.collect { map ->
@@ -312,6 +349,16 @@ class IntensiveListeningViewModel @Inject constructor(
         _toast.value = null
     }
 
+    fun dismissGuestLimitDialog() {
+        _uiState.update { it.copy(guestLimitReached = false) }
+    }
+
+    private fun reloadAfterLogin(episodeid: String) {
+        val resumePos = playerState.value.currentPosition
+        loadedEpisodeId = null
+        load(episodeid, resumePos)
+    }
+
     // ---------- 阅读辅助开关（右下角浮动按钮） ----------
 
     /** 显示/隐藏中文译文 */
@@ -433,6 +480,11 @@ class IntensiveListeningViewModel @Inject constructor(
     // ---------- 播放控制直通全局 PlayerController（与迷你条/全屏播放器实时同步） ----------
 
     fun seekToSubtitle(subtitle: Subtitle) {
+        if (_uiState.value.isGuest && subtitle.start >= GUEST_PREVIEW_LIMIT_SEC) {
+            playerController.pause()
+            _uiState.update { it.copy(guestLimitReached = true) }
+            return
+        }
         lastJumpAtMs = SystemClock.elapsedRealtime()
         // 听写模式手动切句：显式同步 dictationIndex，循环目标随句切换（输入槽位随 subtitle.id 重建清空）
         _uiState.update { ui ->
@@ -449,22 +501,24 @@ class IntensiveListeningViewModel @Inject constructor(
     private fun ensurePlayback(playbackPositionMs: Long) {
         val state = _uiState.value
         val episode = state.episode ?: return
-        // 离线缓存优先命中（免签名、断网可播）
+        // 离线缓存优先命中（免签名、断网可播）；游客公开集允许用 detail audioUrl 试听前 180 秒
         val localUri = downloadManager.getCachedFilePath(episode.episodeid)
             ?.let { Uri.fromFile(File(it)).toString() }
-        val resolvedAudioUrl = localUri ?: state.audioUrl
-        if (resolvedAudioUrl.isNullOrBlank()) return // 游客/无权限：不起播，仅字幕预览
+        val guestPublicAudio = if (state.isGuest && !episode.isExclusive) episode.audioUrl else null
+        val resolvedAudioUrl = localUri ?: state.audioUrl ?: guestPublicAudio
+        if (resolvedAudioUrl.isNullOrBlank()) return // 无权限专享集：不起播，仅字幕预览
         if (playerState.value.currentEpisode?.episodeid == episode.episodeid) {
             playerController.setIntensiveMode(true)
         } else {
             viewModelScope.launch {
-                val startMs = if (playbackPositionMs > 0L) {
+                val rawStartMs = if (playbackPositionMs > 0L) {
                     playbackPositionMs
                 } else {
                     val accountKey = PlaybackResumePolicy.accountKeyFromToken(tokenStore.getToken())
                     val local = localProgressStore.read(accountKey, episode.episodeid)
                     PlaybackResumePolicy.resolveResumePositionMs(episode, local)
                 }
+                val startMs = if (state.isGuest) rawStartMs.coerceAtMost(GUEST_PREVIEW_LIMIT_MS - 1000L).coerceAtLeast(0L) else rawStartMs
                 playerController.play(
                     episode = episode.copy(audioUrl = resolvedAudioUrl),
                     startPositionMs = startMs,
@@ -472,5 +526,10 @@ class IntensiveListeningViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    companion object {
+        const val GUEST_PREVIEW_LIMIT_SEC = 180.0
+        const val GUEST_PREVIEW_LIMIT_MS = 180_000L
     }
 }

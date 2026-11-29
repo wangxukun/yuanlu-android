@@ -9,12 +9,17 @@ import com.wxkzd.yuanlu.domain.model.SpeechNotebook
 import com.wxkzd.yuanlu.domain.model.SpeechPracticeData
 import com.wxkzd.yuanlu.domain.model.WeakSentenceRecord
 
-/** GET api/speech/quota 响应摘要（封顶展示由 UI/VM 控制） */
+/** GET api/speech/quota 响应摘要（封顶展示由 UI/VM 控制；提交拦截只看 exhausted，绝不用 limit - used 推算） */
 data class SpeechQuotaInfo(
     val used: Int = 0,
     val limit: Int = 5,
-    val exhausted: Boolean = false
-)
+    val remaining: Int? = null,
+    val exhausted: Boolean = false,
+    val isPremium: Boolean = false
+) {
+    /** 对外展示的已用次数：按 limit 封顶，不泄露 +1 服务端缓冲 */
+    val displayUsed: Int get() = used.coerceIn(0, limit.coerceAtLeast(1))
+}
 
 /** GET api/speech/diagnostic 月度进步趋势点（PRO 专属） */
 data class DiagnosticTrendPoint(

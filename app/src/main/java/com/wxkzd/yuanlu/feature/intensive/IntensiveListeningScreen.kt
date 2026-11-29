@@ -126,12 +126,13 @@ fun IntensiveListeningRoute(
     episodeid: String,
     playbackPositionMs: Long,
     onBack: () -> Unit,
+    onLogin: () -> Unit = {},
     viewModel: IntensiveListeningViewModel = hiltViewModel()
 ) {
     LaunchedEffect(episodeid) {
         viewModel.load(episodeid, playbackPositionMs)
     }
-    IntensiveListeningScreen(onBack = onBack, viewModel = viewModel)
+    IntensiveListeningScreen(onBack = onBack, onLogin = onLogin, viewModel = viewModel)
 }
 
 /**
@@ -146,6 +147,7 @@ fun IntensiveListeningRoute(
 @Composable
 fun IntensiveListeningScreen(
     onBack: () -> Unit,
+    onLogin: () -> Unit = {},
     viewModel: IntensiveListeningViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -160,6 +162,27 @@ fun IntensiveListeningScreen(
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             viewModel.consumeToast()
         }
+    }
+
+    if (uiState.guestLimitReached) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissGuestLimitDialog,
+            title = { Text("试听 3 分钟已结束", fontWeight = FontWeight.Bold) },
+            text = { Text("登录后即可解锁完整音频、完整双语字幕与听写练习。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.dismissGuestLimitDialog()
+                    onLogin()
+                }) {
+                    Text("去登录", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissGuestLimitDialog) {
+                    Text("稍后再说")
+                }
+            }
+        )
     }
 
     Column(

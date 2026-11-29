@@ -323,7 +323,8 @@ private fun AppNavHost(
                     IntensiveListeningRoute(
                         episodeid = key.episodeid,
                         playbackPositionMs = key.positionMs,
-                        onBack = { back() }
+                        onBack = { back() },
+                        onLogin = onLogin
                     )
                 }
                 entry<ChannelListNav> {

@@ -1,6 +1,6 @@
 package com.wxkzd.yuanlu.data.repository
 
-import android.util.Base64
+import okio.ByteString.Companion.toByteString
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.data.remote.SpeechApi
 import com.wxkzd.yuanlu.data.remote.dto.EvaluateRequestDto
@@ -69,7 +69,7 @@ class SpeechRepositoryImpl @Inject constructor(
         scenario: String?
     ): Result<SpeechEvalResult> = withContext(Dispatchers.IO) {
         try {
-            val audioBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+            val audioBase64 = wavBytes.toByteString().base64()
             val response = api.evaluate(
                 EvaluateRequestDto(
                     episodeId = episodeId,
@@ -126,7 +126,9 @@ class SpeechRepositoryImpl @Inject constructor(
                         SpeechQuotaInfo(
                             used = data.used.coerceAtLeast(0),
                             limit = limit,
-                            exhausted = data.exhausted
+                            remaining = data.remaining,
+                            exhausted = data.exhausted,
+                            isPremium = data.isPremium
                         )
                     )
                 } else {

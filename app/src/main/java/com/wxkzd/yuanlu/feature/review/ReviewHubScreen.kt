@@ -18,6 +18,7 @@ import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,6 +30,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.wxkzd.yuanlu.feature.pronunciation.PronunciationNotebookBody
 import com.wxkzd.yuanlu.feature.pronunciation.PronunciationNotebookViewModel
 import com.wxkzd.yuanlu.feature.sentence.SentenceNotebookScreen
@@ -62,12 +66,27 @@ fun ReviewHubScreen(
     onGoDiscover: () -> Unit
 ) {
     var activeSubTab by rememberSaveable { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(activeSubTab) {
         when (activeSubTab) {
             1 -> sentenceViewModel.refresh()
             2 -> pronunciationViewModel.onReenter()
         }
+    }
+
+    // 从影子跟读 / 刷句复习 / 弱项闯关返回时自动刷新对应列表（达标弱项移出、配额同步）
+    DisposableEffect(lifecycleOwner, activeSubTab) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                when (activeSubTab) {
+                    1 -> sentenceViewModel.refresh()
+                    2 -> pronunciationViewModel.onReenter()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

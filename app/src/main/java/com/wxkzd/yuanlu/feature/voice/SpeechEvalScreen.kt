@@ -191,6 +191,41 @@ fun SpeechEvalRoute(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
+                    val quota = state.quota
+                    if ((quota != null && !quota.isPremium) || state.isTrialMode) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                        ) {
+                            if (quota != null && !quota.isPremium) {
+                                Surface(
+                                    color = if (quota.exhausted) MaterialTheme.colorScheme.error.copy(alpha = 0.1f)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = if (quota.exhausted) "今日免费评测次数已用完"
+                                        else "今日免费评测 ${quota.displayUsed}/${quota.limit}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (quota.exhausted) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            if (state.isTrialMode) {
+                                Text(
+                                    text = "免费版保留近 5 条历史记录",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                     SpeechEvalCard(
                         state = state,
                         onToggleRecording = {
