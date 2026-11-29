@@ -188,3 +188,67 @@ data class SubscriptionOrdersResponseDto(
     val message: String? = null,
     val error: String? = null
 )
+
+// ---------- 消息通知（GET api/notification/list, POST api/notification/{read,delete}） ----------
+
+@Serializable
+data class NotificationItemDto(
+    val notificationid: Int = 0,
+    val notificationText: String? = null,
+    val notificationAt: String? = null,
+    val isRead: Boolean = false,
+    val type: String = "SYSTEM",
+    val targetUrl: String? = null,
+    val referenceId: String? = null,
+    val referenceType: String? = null
+) {
+    fun toDomain() = com.wxkzd.yuanlu.domain.model.NotificationItem(
+        notificationId = notificationid,
+        text = notificationText.orEmpty(),
+        createdAt = notificationAt,
+        isRead = isRead,
+        type = type.ifBlank { "SYSTEM" },
+        targetUrl = targetUrl,
+        referenceId = referenceId,
+        referenceType = referenceType
+    )
+}
+
+@Serializable
+data class NotificationListResponseDto(
+    val unreadCount: Int = 0,
+    val notifications: List<NotificationItemDto> = emptyList()
+) {
+    fun toDomain() = com.wxkzd.yuanlu.domain.model.NotificationListBundle(
+        unreadCount = unreadCount,
+        notifications = notifications.map { it.toDomain() }
+    )
+}
+
+@Serializable
+data class NotificationReadRequestDto(
+    val notificationId: Int? = null,
+    val all: Boolean? = null
+)
+
+@Serializable
+data class NotificationDeleteRequestDto(
+    val notificationIds: List<Int>? = null,
+    val all: Boolean? = null
+)
+
+// ---------- 埋点与访问统计（B4-1 独立 android/ 前缀 vs 转化事件） ----------
+
+@Serializable
+data class TrackVisitRequestDto(
+    val path: String,
+    // 不设默认值，避免 kotlinx.serialization 在 encodeDefaults=false 时省略 platform 字段导致后端回退 wxapp/
+    val platform: String
+)
+
+@Serializable
+data class TrackEventRequestDto(
+    val eventType: String,
+    val source: String,
+    val metadata: Map<String, String>? = null
+)

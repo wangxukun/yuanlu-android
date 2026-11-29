@@ -76,6 +76,14 @@ fun MainNavigation(
     val isLoggedIn by appViewModel.isLoggedIn.collectAsStateWithLifecycle()
     val showLoginSheet by appViewModel.showLoginSheet.collectAsStateWithLifecycle()
     val themeMode by appViewModel.themeMode.collectAsStateWithLifecycle()
+    val unreadNotificationCount by appViewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        appViewModel.onForeground()
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+        appViewModel.onBackground()
+    }
 
     when (isLoggedIn) {
         null -> Box(modifier = Modifier.fillMaxSize())
@@ -84,6 +92,9 @@ fun MainNavigation(
             onLogin = appViewModel::showLogin,
             themeMode = themeMode,
             onThemeModeChange = appViewModel::setThemeMode,
+            unreadNotificationCount = unreadNotificationCount,
+            onTrackVisit = appViewModel::trackVisit,
+            onTrackConversion = appViewModel::trackConversion,
             pendingDeepLink = pendingDeepLink
         )
     }
@@ -100,6 +111,9 @@ private fun AppNavHost(
     onLogin: () -> Unit,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    unreadNotificationCount: Int = 0,
+    onTrackVisit: (String) -> Unit = {},
+    onTrackConversion: (String, String, Map<String, String>?) -> Unit = { _, _, _ -> },
     pendingDeepLink: MutableState<Uri?> = mutableStateOf(null)
 ) {
     val backStack = rememberNavBackStack(Main)
@@ -152,6 +166,45 @@ private fun AppNavHost(
     }
 
     val topKey = backStack.lastOrNull()
+    // B4-1 页面访问统计：切页/切 Tab 上报独立 android/ 前缀（5 秒防重，204 静默）
+    LaunchedEffect(topKey, mainSelectedTab) {
+        val visitPath = when (val k = topKey) {
+            is Main -> when (mainSelectedTab) {
+                0 -> "home"
+                1 -> "discover"
+                2 -> "review"
+                else -> "mine"
+            }
+            is PodcastDetailNav -> "podcast/${k.podcastid}"
+            is ChannelNav -> "channel/${k.name}"
+            is PlayerNav -> "episode/${k.episodeid}"
+            is IntensiveListeningNav -> "intensive/${k.episodeid}"
+            is ChannelListNav -> "channels"
+            is SearchNav -> "search"
+            is PersonalCenterNav -> "profile"
+            is LearningReportNav -> "learning-report"
+            is OfficialAccountNav -> "about"
+            is ContactSupportNav -> "contact"
+            is SubscriptionNav -> "subscription"
+            is OrdersNav -> "subscription/orders"
+            is NotificationsNav -> "notifications"
+            is FavoritesNav -> "library/favorites"
+            is ListeningHistoryNav -> "library/history"
+            is LearningPathsNav -> "library/paths"
+            is LearningPathDetailNav -> "library/paths/${k.pathId}"
+            is SpeechEvalNav -> "speech-eval/${k.episodeid}"
+            is PronunciationNotebookNav -> "review/pronunciation"
+            is WeaknessPracticeNav -> "review/weakness-practice"
+            is SpeechLeaderboardNav -> "review/leaderboard"
+            is SentenceDeckNav -> "review/sentence-deck"
+            is SentenceShadowingNav -> "review/shadowing"
+            else -> null
+        }
+        if (visitPath != null) onTrackVisit(visitPath)
+        if (topKey is SubscriptionNav) {
+            onTrackConversion("SUBSCRIBE_PAGE_VIEW", "android_subscribe", null)
+        }
+    }
     // 精听页底部播放控制由全局迷你播放条接管（替代页内控制条），仅展开全屏播放器时收起
     val miniPlayerVisible = showMiniPlayer && !isFullScreenPlayerOpen
 
@@ -186,6 +239,8 @@ private fun AppNavHost(
                         onOpenPronunciationNotebook = { open(PronunciationNotebookNav) },
                         onOpenOfficialAccount = { open(OfficialAccountNav) },
                         onOpenSubscription = { open(SubscriptionNav) },
+                        onOpenNotifications = { open(NotificationsNav) },
+                        unreadNotificationCount = unreadNotificationCount,
                         onOpenSentenceDeck = { open(SentenceDeckNav()) },
                         onOpenSentenceShadowing = { sentenceId, subtitleId ->
                             open(SentenceShadowingNav(sentenceId = sentenceId, subtitleId = subtitleId))
@@ -233,12 +288,21 @@ private fun AppNavHost(
                         onOpenOrders = { open(OrdersNav) }
                     )
                 }
-                // 订单记录页（GET /api/wxpay/orders）
+                // 订单记录页（GET /api/user/subscription/orders）
                 entry<OrdersNav> {
                     com.wxkzd.yuanlu.feature.subscription.OrdersRoute(
                         onBack = { back() },
                         onLogin = onLogin,
                         onGoSubscribe = { open(SubscriptionNav) }
+                    )
+                }
+                // 消息通知页（复刻小程序 pages/notifications）
+                entry<NotificationsNav> {
+                    com.wxkzd.yuanlu.feature.notifications.NotificationsRoute(
+                        onBack = { back() },
+                        onLogin = onLogin,
+                        onOpenEpisode = { open(PlayerNav(it)) },
+                        onOpenLearningReport = { open(LearningReportNav) }
                     )
                 }
                 // 我的收藏：复刻 Web /library/favorites（播客系列/单集双 Tab + 取消收藏）

@@ -69,6 +69,8 @@ fun MainScreen(
     onOpenPronunciationNotebook: () -> Unit = {},
     onOpenOfficialAccount: () -> Unit = {},
     onOpenSubscription: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+    unreadNotificationCount: Int = 0,
     onOpenSentenceDeck: () -> Unit = {},
     onOpenSentenceShadowing: (sentenceId: Int, subtitleId: Int?) -> Unit = { _, _ -> },
     onOpenWeaknessPractice: () -> Unit = {},
@@ -86,7 +88,21 @@ fun MainScreen(
                         NavigationBarItem(
                             selected = selectedTab == index,
                             onClick = { onSelectTab(index) },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            icon = {
+                                if (index == 3 && unreadNotificationCount > 0) {
+                                    androidx.compose.material3.BadgedBox(
+                                        badge = {
+                                            androidx.compose.material3.Badge(
+                                                containerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    ) {
+                                        Icon(tab.icon, contentDescription = tab.label)
+                                    }
+                                } else {
+                                    Icon(tab.icon, contentDescription = tab.label)
+                                }
+                            },
                             label = { Text(tab.label) }
                         )
                     }
@@ -156,7 +172,9 @@ fun MainScreen(
                     onOpenListeningHistory = onOpenListeningHistory,
                     onOpenLearningPaths = onOpenLearningPaths,
                     onOpenOfficialAccount = onOpenOfficialAccount,
-                    onOpenSubscription = onOpenSubscription
+                    onOpenSubscription = onOpenSubscription,
+                    onOpenNotifications = onOpenNotifications,
+                    unreadNotificationCount = unreadNotificationCount
                 )
             }
         }

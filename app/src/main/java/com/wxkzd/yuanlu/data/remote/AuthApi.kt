@@ -12,6 +12,9 @@ import com.wxkzd.yuanlu.data.remote.dto.EmailCodeVerifyRequest
 import com.wxkzd.yuanlu.data.remote.dto.LearningReportResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.LoginRequest
 import com.wxkzd.yuanlu.data.remote.dto.LoginResponseData
+import com.wxkzd.yuanlu.data.remote.dto.NotificationDeleteRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.NotificationListResponseDto
+import com.wxkzd.yuanlu.data.remote.dto.NotificationReadRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.ProfileStatsDto
 import com.wxkzd.yuanlu.data.remote.dto.ProfileUpdateResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.RecoverSubscriptionRequestDto
@@ -20,6 +23,8 @@ import com.wxkzd.yuanlu.data.remote.dto.SignUpRequest
 import com.wxkzd.yuanlu.data.remote.dto.SmsSendRequest
 import com.wxkzd.yuanlu.data.remote.dto.SmsSendResponse
 import com.wxkzd.yuanlu.data.remote.dto.SubscriptionOrdersResponseDto
+import com.wxkzd.yuanlu.data.remote.dto.TrackEventRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.TrackVisitRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.UpdateActivityRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.UpdateActivityResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.UserProfileDto
@@ -143,4 +148,24 @@ interface AuthApi {
     /** 爱发电渠道会员订单记录（需登录，返回最近 100 条） */
     @GET("api/user/subscription/orders")
     suspend fun subscriptionOrders(): SubscriptionOrdersResponseDto
+
+    // ---------- 消息通知（需登录；复刻小程序 pages/notifications） ----------
+
+    @GET("api/notification/list")
+    suspend fun notificationList(): NotificationListResponseDto
+
+    @POST("api/notification/read")
+    suspend fun markNotificationRead(@Body request: NotificationReadRequestDto): AuthActionResponse
+
+    @POST("api/notification/delete")
+    suspend fun deleteNotification(@Body request: NotificationDeleteRequestDto): AuthActionResponse
+
+    // ---------- 访问统计（B4-1 android/ 前缀）与转化埋点（204 No Content） ----------
+
+    @retrofit2.http.Headers("X-Client-Platform: android")
+    @POST("api/track-visit")
+    suspend fun trackVisit(@Body request: TrackVisitRequestDto): retrofit2.Response<Unit>
+
+    @POST("api/track")
+    suspend fun trackEvent(@Body request: TrackEventRequestDto): retrofit2.Response<Unit>
 }

@@ -401,6 +401,111 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun getNotifications(): Result<com.wxkzd.yuanlu.domain.model.NotificationListBundle> {
+        return withContext(Dispatchers.IO) {
+            try {
+                Result.Success(api.notificationList().toDomain())
+            } catch (e: HttpException) {
+                Result.Error(e.code(), e.errorMessage())
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "通知加载失败")
+            }
+        }
+    }
+
+    override suspend fun markNotificationRead(notificationId: Int): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                api.markNotificationRead(
+                    com.wxkzd.yuanlu.data.remote.dto.NotificationReadRequestDto(notificationId = notificationId)
+                )
+                Result.Success(Unit)
+            } catch (e: HttpException) {
+                Result.Error(e.code(), e.errorMessage())
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "操作失败，请重试")
+            }
+        }
+    }
+
+    override suspend fun markAllNotificationsRead(): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                api.markNotificationRead(
+                    com.wxkzd.yuanlu.data.remote.dto.NotificationReadRequestDto(all = true)
+                )
+                Result.Success(Unit)
+            } catch (e: HttpException) {
+                Result.Error(e.code(), e.errorMessage())
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "操作失败，请重试")
+            }
+        }
+    }
+
+    override suspend fun deleteNotification(notificationId: Int): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                api.deleteNotification(
+                    com.wxkzd.yuanlu.data.remote.dto.NotificationDeleteRequestDto(
+                        notificationIds = listOf(notificationId)
+                    )
+                )
+                Result.Success(Unit)
+            } catch (e: HttpException) {
+                Result.Error(e.code(), e.errorMessage())
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "删除失败，请重试")
+            }
+        }
+    }
+
+    override suspend fun trackVisit(path: String): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                api.trackVisit(
+                    com.wxkzd.yuanlu.data.remote.dto.TrackVisitRequestDto(
+                        path = path,
+                        platform = "android"
+                    )
+                )
+                Result.Success(Unit)
+            } catch (_: Exception) {
+                // 访问统计 fire-and-forget，绝不干扰主流程
+                Result.Success(Unit)
+            }
+        }
+    }
+
+    override suspend fun trackConversion(
+        eventType: String,
+        source: String,
+        metadata: Map<String, String>?
+    ): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                api.trackEvent(
+                    com.wxkzd.yuanlu.data.remote.dto.TrackEventRequestDto(
+                        eventType = eventType,
+                        source = source.take(100),
+                        metadata = metadata
+                    )
+                )
+                Result.Success(Unit)
+            } catch (_: Exception) {
+                Result.Success(Unit)
+            }
+        }
+    }
+
     // ---------- 账号与安全（绑定手机/邮箱 + 注销） ----------
 
     override suspend fun sendBindPhoneCode(phone: String): Result<SmsSendStatus> {

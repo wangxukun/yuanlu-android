@@ -80,7 +80,9 @@ fun ProfileScreen(
     onOpenListeningHistory: () -> Unit = {},
     onOpenLearningPaths: () -> Unit = {},
     onOpenOfficialAccount: () -> Unit = {},
-    onOpenSubscription: () -> Unit = {}
+    onOpenSubscription: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+    unreadNotificationCount: Int = 0
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val userCenterState by userProfileViewModel.uiState.collectAsStateWithLifecycle()
@@ -164,7 +166,27 @@ fun ProfileScreen(
                         }
                     ) { showThemeDialog = true }
                     if (isLoggedIn) {
-                        MenuRow("消息通知", Icons.Filled.Notifications, MaterialTheme.colorScheme.primary) { comingSoon("消息通知") }
+                        val unreadBadge = com.wxkzd.yuanlu.feature.notifications.NotificationCore
+                            .formatUnreadBadge(unreadNotificationCount)
+                        MenuRow(
+                            label = "消息通知",
+                            icon = Icons.Filled.Notifications,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            trailing = if (unreadBadge != null) {
+                                {
+                                    Text(
+                                        text = unreadBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else null
+                        ) { onOpenNotifications() }
                     }
                     val cacheUsage = uiState.offlineCacheUsage
                     val cacheLabel = EpisodeDownloadManager.formatCacheSize(cacheUsage.bytes, cacheUsage.count)

@@ -648,7 +648,7 @@ private fun SubtitleRow(
                 text = annotated,
                 onTextLayout = { textLayout = it },
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 17.sp,
                     lineHeight = 30.sp,
                     color = enColor

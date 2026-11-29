@@ -354,6 +354,24 @@ data class SubscriptionOrder(
     val claimedAt: String? = null
 )
 
+/** 消息通知项（GET api/notification/list） */
+data class NotificationItem(
+    val notificationId: Int,
+    val text: String,
+    val createdAt: String? = null,
+    val isRead: Boolean = false,
+    val type: String = "SYSTEM",
+    val targetUrl: String? = null,
+    val referenceId: String? = null,
+    val referenceType: String? = null
+)
+
+/** 消息通知列表聚合 */
+data class NotificationListBundle(
+    val unreadCount: Int = 0,
+    val notifications: List<NotificationItem> = emptyList()
+)
+
 /** 每周活动图表的每日数据项（GET api/user/stats/weekly-activity） */
 data class WeeklyActivityItem(
     val day: String = "",      // 星期几中文简称（周一…周日）

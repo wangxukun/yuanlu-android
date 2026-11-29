@@ -3,6 +3,8 @@ package com.wxkzd.yuanlu.feature.profile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -265,7 +267,13 @@ fun OfficialAccountScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    copyText("官方网站", "https://wxkzd.com", "已复制官网地址 https://wxkzd.com")
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://wxkzd.com"))
+                                        )
+                                    }.onFailure {
+                                        Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                                 .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,

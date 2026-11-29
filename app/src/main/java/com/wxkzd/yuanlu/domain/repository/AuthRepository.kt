@@ -105,4 +105,25 @@ interface AuthRepository {
     /** 爱发电渠道会员订单记录（GET api/user/subscription/orders） */
     suspend fun getSubscriptionOrders(): Result<List<com.wxkzd.yuanlu.domain.model.SubscriptionOrder>> =
         Result.Success(emptyList())
+
+    // ---------- 消息通知 ----------
+
+    suspend fun getNotifications(): Result<com.wxkzd.yuanlu.domain.model.NotificationListBundle> =
+        Result.Success(com.wxkzd.yuanlu.domain.model.NotificationListBundle())
+
+    suspend fun markNotificationRead(notificationId: Int): Result<Unit> = Result.Success(Unit)
+
+    suspend fun markAllNotificationsRead(): Result<Unit> = Result.Success(Unit)
+
+    suspend fun deleteNotification(notificationId: Int): Result<Unit> = Result.Success(Unit)
+
+    // ---------- 访问统计与转化埋点（fire-and-forget，204） ----------
+
+    suspend fun trackVisit(path: String): Result<Unit> = Result.Success(Unit)
+
+    suspend fun trackConversion(
+        eventType: String,
+        source: String = "unknown",
+        metadata: Map<String, String>? = null
+    ): Result<Unit> = Result.Success(Unit)
 }
