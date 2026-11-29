@@ -1,6 +1,8 @@
 package com.wxkzd.yuanlu.data.remote.dto
 
 import com.wxkzd.yuanlu.domain.model.AchievementItem
+import com.wxkzd.yuanlu.domain.model.LearningReportData
+import com.wxkzd.yuanlu.domain.model.LearningReportDay
 import com.wxkzd.yuanlu.domain.model.ProfileStats
 import com.wxkzd.yuanlu.domain.model.WeeklyActivityItem
 import kotlinx.serialization.Serializable
@@ -11,17 +13,52 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class ProfileStatsDto(
     val totalHours: Double = 0.0,
+    val totalListeningSeconds: Long = 0L,
+    val savedSentenceCount: Int = 0,
     val streakDays: Int = 0,
     val wordsLearned: Int = 0,
     val speechEvalCount: Int = 0,
-    val speechHighScoreCount: Int = 0
+    val speechHighScoreCount: Int = 0,
+    val bestPronunciation: Int = 0
 ) {
     fun toDomain() = ProfileStats(
         totalHours = totalHours,
+        totalListeningSeconds = totalListeningSeconds,
+        savedSentenceCount = savedSentenceCount,
         streakDays = streakDays,
         wordsLearned = wordsLearned,
         speechEvalCount = speechEvalCount,
-        speechHighScoreCount = speechHighScoreCount
+        speechHighScoreCount = speechHighScoreCount,
+        bestPronunciation = bestPronunciation
+    )
+}
+
+/** GET api/user/stats/learning-report：裸对象（免费近 7 天，PRO 近 365 天） */
+@Serializable
+data class LearningReportDayDto(
+    val date: String = "",
+    val minutes: Int = 0,
+    val wordsLearned: Int = 0,
+    val isActive: Boolean = false
+) {
+    fun toDomain() = LearningReportDay(
+        date = date,
+        minutes = minutes,
+        wordsLearned = wordsLearned,
+        isActive = isActive
+    )
+}
+
+@Serializable
+data class LearningReportResponseDto(
+    val days: List<LearningReportDayDto> = emptyList(),
+    val streakDays: Int = 0,
+    val dailyGoalMins: Int = 20
+) {
+    fun toDomain() = LearningReportData(
+        days = days.map { it.toDomain() },
+        streakDays = streakDays,
+        dailyGoalMins = dailyGoalMins
     )
 }
 
@@ -79,4 +116,12 @@ data class UpdateActivityRequestDto(
 @Serializable
 data class UpdateActivityResponseDto(
     val ok: Boolean = false
+)
+
+/** POST api/contact 联系我们/帮助与支持请求体（匿名可提交） */
+@Serializable
+data class ContactRequestDto(
+    val email: String,
+    val subject: String,
+    val message: String
 )

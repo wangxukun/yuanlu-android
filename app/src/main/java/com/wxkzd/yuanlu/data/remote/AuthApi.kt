@@ -6,8 +6,10 @@ import com.wxkzd.yuanlu.data.remote.dto.AuthActionResponse
 import com.wxkzd.yuanlu.data.remote.dto.BindEmailCodeRequest
 import com.wxkzd.yuanlu.data.remote.dto.BindEmailConfirmRequest
 import com.wxkzd.yuanlu.data.remote.dto.BindPhoneRequest
+import com.wxkzd.yuanlu.data.remote.dto.ContactRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.EmailCodeSendRequest
 import com.wxkzd.yuanlu.data.remote.dto.EmailCodeVerifyRequest
+import com.wxkzd.yuanlu.data.remote.dto.LearningReportResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.LoginRequest
 import com.wxkzd.yuanlu.data.remote.dto.LoginResponseData
 import com.wxkzd.yuanlu.data.remote.dto.ProfileStatsDto
@@ -101,6 +103,10 @@ interface AuthApi {
     @GET("api/user/stats/weekly-activity")
     suspend fun weeklyActivity(@Query("weekOffset") weekOffset: Int): WeeklyActivityResponseDto
 
+    /** 裸对象：学习报表（服务端按会员态切片：免费近 7 天，PRO 近 365 天） */
+    @GET("api/user/stats/learning-report")
+    suspend fun learningReport(): LearningReportResponseDto
+
     /** 裸数组：成就列表（unlocked=点亮） */
     @GET("api/user/achievements")
     suspend fun achievements(): List<AchievementItemDto>
@@ -122,4 +128,8 @@ interface AuthApi {
     /** 裸响应 { success, message }；级联删除账号全部数据（头像/录音等 OSS 文件尽力清理） */
     @DELETE("api/user/self-delete")
     suspend fun deleteAccount(): AuthActionResponse
+
+    /** 联系我们 / 帮助与支持留言提交（匿名可提交） */
+    @POST("api/contact")
+    suspend fun submitContact(@Body request: ContactRequestDto): AuthActionResponse
 }

@@ -194,6 +194,19 @@ fun EditProfileDialog(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
+            // 弹窗内错误提示（Dialog 窗口浮于底层 SnackbarHost 之上，确保保存/敏感词/头像错误立即可见）
+            if (!state.saveError.isNullOrBlank()) {
+                Text(
+                    text = state.saveError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            }
+
             // ---- 底部操作区（背景延伸到导航栏后方，按钮压入安全区；
             // imePadding 让键盘弹出时保存按钮抬升到输入法上方） ----
             Row(
@@ -611,23 +624,34 @@ private fun GoalSlider(
  * 后续接入交互式裁剪时仅需替换本函数。
  */
 internal fun cropSquareJpeg(bytes: ByteArray, maxDim: Int = 512): ByteArray? {
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    val minBound = minOf(bounds.outWidth, bounds.outHeight)
+    while (minBound / (sample * 2) >= maxDim) {
+        sample *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
     val side = minOf(bitmap.width, bitmap.height)
     val xOffset = (bitmap.width - side) / 2
     val yOffset = (bitmap.height - side) / 2
     val square = Bitmap.createBitmap(bitmap, xOffset, yOffset, side, side)
+    if (square !== bitmap) bitmap.recycle()
     val scaled = if (side > maxDim) {
         val ratio = maxDim.toFloat() / side
         Bitmap.createScaledBitmap(
             square,
-            (side * ratio).roundToInt(),
-            (side * ratio).roundToInt(),
+            (side * ratio).roundToInt().coerceAtLeast(1),
+            (side * ratio).roundToInt().coerceAtLeast(1),
             true
-        )
+        ).also { if (it !== square) square.recycle() }
     } else {
         square
     }
     val output = java.io.ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 88, output)
-    return output.toByteArray()
+    val ok = scaled.compress(Bitmap.CompressFormat.JPEG, 88, output)
+    scaled.recycle()
+    return if (ok) output.toByteArray() else null
 }

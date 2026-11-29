@@ -16,6 +16,8 @@ import com.wxkzd.yuanlu.data.remote.dto.FavoriteMutationDto
 import com.wxkzd.yuanlu.data.remote.dto.FavoritesResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.HistoryResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.AddEpisodeToPathRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.GenerateLearningPathRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.GenerateLearningPathResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.LearningPathDetailResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.LearningPathMutationResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.LearningPathsResponseDto
@@ -308,9 +310,13 @@ interface ContentApi {
     @GET("api/learning-paths/public")
     suspend fun publicLearningPaths(): LearningPathsResponseDto
 
-    /** 信封；400=名称为空，需登录 */
+    /** 信封；400=名称为空，403=免费用户超出 1 条配额，需登录 */
     @POST("api/learning-paths")
     suspend fun createLearningPath(@Body body: LearningPathUpsertRequestDto): LearningPathMutationResponseDto
+
+    /** PRO 会员专属 AI 生成学习路径（403=非 PRO，422=主题无效或匹配不足，429=限流，503=LLM 不可用） */
+    @POST("api/learning-paths/generate")
+    suspend fun generateLearningPath(@Body body: GenerateLearningPathRequestDto): GenerateLearningPathResponseDto
 
     /** 信封：data = 路径详情（剧集清单 + 创建者 + 当前用户收听态） */
     @GET("api/learning-paths/{pathid}")

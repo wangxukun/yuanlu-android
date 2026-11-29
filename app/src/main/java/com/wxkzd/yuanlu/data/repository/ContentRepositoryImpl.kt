@@ -8,6 +8,7 @@ import com.wxkzd.yuanlu.data.remote.dto.CommentDto
 import com.wxkzd.yuanlu.data.remote.dto.CreateCommentRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.FavoriteMutationDto
 import com.wxkzd.yuanlu.data.remote.dto.AddEpisodeToPathRequestDto
+import com.wxkzd.yuanlu.data.remote.dto.GenerateLearningPathRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.LearningPathMutationResponseDto
 import com.wxkzd.yuanlu.data.remote.dto.LearningPathUpsertRequestDto
 import com.wxkzd.yuanlu.data.remote.dto.VocabularyAddRequestDto
@@ -770,9 +771,44 @@ class ContentRepositoryImpl internal constructor(
             response.data.map { it.toDomain() }
         }
 
+    override suspend fun generateLearningPath(
+        topic: String
+    ): Result<com.wxkzd.yuanlu.domain.model.GeneratedLearningPath> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.generateLearningPath(GenerateLearningPathRequestDto(topic = topic))
+            val data = response.data
+            if (response.success && data != null) {
+                Result.Success(
+                    com.wxkzd.yuanlu.domain.model.GeneratedLearningPath(
+                        pathId = data.pathid,
+                        pathName = data.pathName,
+                        itemCount = data.itemCount
+                    )
+                )
+            } else {
+                Result.Error(600, response.message ?: "AI 生成失败，请稍后重试")
+            }
+        } catch (e: IOException) {
+            Result.NetworkError
+        } catch (e: HttpException) {
+            val parsedMessage = parsePathErrorMessage(e)
+            val fallback = when (e.code()) {
+                401 -> "请先登录"
+                403 -> "AI 生成学习路径为 PRO 会员专属功能"
+                422 -> "未能匹配到足够剧集，换个主题或手动创建吧"
+                429 -> "AI 生成过于频繁，请稍后再试"
+                503 -> "AI 服务暂时不可用，请稍后重试"
+                else -> "请求失败（${e.code()}）"
+            }
+            Result.Error(e.code(), parsedMessage ?: fallback)
+        } catch (e: Exception) {
+            Result.Error(600, e.message ?: "AI 生成失败")
+        }
+    }
+
     /**
-     * 学习路径变更类端点统一走信封 { success, message }：
-     * 业务失败（success=false）转 Error；不复用 [call]——其 403 文案是翻译配额专用的。
+     * 学习路径变更类端点统一走信封 { success, code, message }：
+     * 业务失败（success=false）转 Error；HTTP 4xx 优先透传服务端 message（如 403 PATH_QUOTA_EXCEEDED）。
      */
     private suspend fun callPathMutation(
         block: suspend () -> LearningPathMutationResponseDto
@@ -787,17 +823,26 @@ class ContentRepositoryImpl internal constructor(
         } catch (e: IOException) {
             Result.NetworkError
         } catch (e: HttpException) {
-            val message = when (e.code()) {
+            val parsedMessage = parsePathErrorMessage(e)
+            val fallback = when (e.code()) {
                 401 -> "请先登录"
                 403 -> "无权操作该路径"
                 404 -> "路径不存在或已被删除"
                 else -> "请求失败（${e.code()}）"
             }
-            Result.Error(e.code(), message)
+            Result.Error(e.code(), parsedMessage ?: fallback)
         } catch (e: Exception) {
             Result.Error(600, e.message ?: "Unexpected error")
         }
     }
+
+    private fun parsePathErrorMessage(e: HttpException): String? = runCatching {
+        val raw = e.response()?.errorBody()?.string()?.takeIf { it.isNotBlank() } ?: return null
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        val msg = (obj["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: (obj["error"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        msg?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
 
     /** 收藏三件套（find-unique/insert/delete）都以 userid 为请求参数，未登录统一拦截 */

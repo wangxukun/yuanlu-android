@@ -275,12 +275,15 @@ fun LoginSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            AgreementRow(
-                agreed = agreed,
-                onToggle = { agreed = it },
-                onOpenDoc = { openAgreement = it }
-            )
+            val needsAgreement = isPhoneMode || uiState.isRegisterMode
+            if (needsAgreement) {
+                Spacer(modifier = Modifier.height(12.dp))
+                AgreementRow(
+                    agreed = agreed,
+                    onToggle = { agreed = it },
+                    onOpenDoc = { openAgreement = it }
+                )
+            }
 
             if (uiState.notice != null) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -320,7 +323,7 @@ fun LoginSheet(
                             else -> viewModel.loginWithPassword(account, credential)
                         }
                     },
-                    enabled = agreed && !uiState.isLoading,
+                    enabled = (!needsAgreement || agreed) && !uiState.isLoading,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (uiState.isLoading) {

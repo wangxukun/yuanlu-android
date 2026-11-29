@@ -56,6 +56,7 @@ data class UserProfileUiState(
     /** 下拉刷新中（静默重载，保留现有内容，仅顶部转圈） */
     val isRefreshing: Boolean = false,
     val profile: UserProfile? = null,
+    val isPremium: Boolean = false,
     val loadError: String? = null,
     /** 保存成功自增；「我的」Tab 观察它触发资料重载（对齐 Web updateSession 后 fetchProfile） */
     val profileRevision: Int = 0,
@@ -83,6 +84,8 @@ data class UserProfileUiState(
     val formAvatarVersion: Int = 0,
     val nicknameError: String? = null,
     val bioError: String? = null,
+    /** 资料保存或头像解码失败提示（在 EditProfileDialog 内直接展示，避免被底层 SnackbarHost 遮挡） */
+    val saveError: String? = null,
     val isSaving: Boolean = false,
     // ---- 账号与安全（绑定手机/邮箱弹层 + 注销确认） ----
     val securitySheet: SecuritySheet? = null,
@@ -113,13 +116,14 @@ class UserProfileViewModel @Inject constructor(
     /** 进入页面时全量加载（对齐 Web personal-center 各组件挂载即拉取） */
     fun load() {
         loadProfile()
+        loadSubscription()
         loadStats()
         loadActivity(_uiState.value.weekOffset)
         loadAchievements()
     }
 
     /**
-     * 下拉刷新：静默重载四路数据（保留现有内容，仅顶部转圈），
+     * 下拉刷新：静默重载全部数据（保留现有内容，仅顶部转圈），
      * 全部完成后收起指示器。
      */
     fun refresh() {
@@ -128,11 +132,21 @@ class UserProfileViewModel @Inject constructor(
         viewModelScope.launch {
             joinAll(
                 loadProfile(silent = true),
+                loadSubscription(),
                 loadStats(silent = true),
                 loadActivity(_uiState.value.weekOffset, silent = true),
                 loadAchievements(silent = true)
             )
             _uiState.update { it.copy(isRefreshing = false) }
+        }
+    }
+
+    private fun loadSubscription() = viewModelScope.launch {
+        val res = authRepository.getSubscriptionStatus()
+        if (res is Result.Success) {
+            _uiState.update {
+                it.copy(isPremium = com.wxkzd.yuanlu.core.auth.Permissions.isMember(res.data.role))
+            }
         }
     }
 
@@ -233,13 +247,14 @@ class UserProfileViewModel @Inject constructor(
                 formWeeklyWords = profile?.weeklyWordsGoal ?: 50,
                 formAvatar = null,
                 nicknameError = null,
-                bioError = null
+                bioError = null,
+                saveError = null
             )
         }
     }
 
     fun closeEdit() {
-        _uiState.update { it.copy(isEditOpen = false, isSaving = false) }
+        _uiState.update { it.copy(isEditOpen = false, isSaving = false, saveError = null) }
     }
 
     fun switchEditTab(tab: EditProfileTab) {
@@ -281,11 +296,14 @@ class UserProfileViewModel @Inject constructor(
         _uiState.update { it.copy(formWeeklyWords = value.coerceIn(10, 200)) }
     }
 
-    /** 头像选择完成（UI 层已做居中方形裁剪），bytes 为 JPEG 字节 */
+    /** 头像选择完成（UI 层已做居中方形裁剪），bytes 为 JPEG 字节；解码失败时在弹窗内提示 */
     fun onAvatarPicked(bytes: ByteArray?) {
-        if (bytes == null) return
+        if (bytes == null) {
+            _uiState.update { it.copy(saveError = "图片读取失败，请换一张图片重试") }
+            return
+        }
         _uiState.update {
-            it.copy(formAvatar = bytes, formAvatarVersion = it.formAvatarVersion + 1)
+            it.copy(formAvatar = bytes, formAvatarVersion = it.formAvatarVersion + 1, saveError = null)
         }
     }
 
@@ -296,11 +314,11 @@ class UserProfileViewModel @Inject constructor(
         val nicknameError = ProfileUtils.validateNickname(state.formNickname)
         val bioError = ProfileUtils.validateBio(state.formBio)
         if (nicknameError != null || bioError != null) {
-            _uiState.update { it.copy(nicknameError = nicknameError, bioError = bioError) }
+            _uiState.update { it.copy(nicknameError = nicknameError, bioError = bioError, saveError = null) }
             if (nicknameError != null) switchEditTab(EditProfileTab.PROFILE)
             return
         }
-        _uiState.update { it.copy(isSaving = true) }
+        _uiState.update { it.copy(isSaving = true, saveError = null) }
         viewModelScope.launch {
             val previous = _uiState.value.profile
             when (
@@ -326,6 +344,7 @@ class UserProfileViewModel @Inject constructor(
                         it.copy(
                             isSaving = false,
                             isEditOpen = false,
+                            saveError = null,
                             profile = merged,
                             formAvatar = null,
                             profileRevision = it.profileRevision + 1
@@ -334,12 +353,13 @@ class UserProfileViewModel @Inject constructor(
                     _toast.value = "设置已更新"
                 }
                 is Result.Error -> {
-                    _uiState.update { it.copy(isSaving = false) }
+                    _uiState.update { it.copy(isSaving = false, saveError = result.message) }
                     _toast.value = result.message
                 }
                 Result.NetworkError -> {
-                    _uiState.update { it.copy(isSaving = false) }
-                    _toast.value = "网络连接失败，请重试"
+                    val msg = "网络连接失败，请重试"
+                    _uiState.update { it.copy(isSaving = false, saveError = msg) }
+                    _toast.value = msg
                 }
             }
         }

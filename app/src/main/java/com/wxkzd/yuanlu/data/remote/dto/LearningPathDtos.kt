@@ -132,7 +132,31 @@ data class AddEpisodeToPathRequestDto(
 @Serializable
 data class LearningPathMutationResponseDto(
     val success: Boolean = false,
+    val code: String? = null,
     val message: String? = null
+)
+
+/** AI 生成学习路径请求体（POST api/learning-paths/generate） */
+@Serializable
+data class GenerateLearningPathRequestDto(
+    val topic: String
+)
+
+/** AI 生成学习路径响应数据 */
+@Serializable
+data class GeneratedLearningPathDto(
+    val pathid: Int = 0,
+    val pathName: String = "",
+    val itemCount: Int = 0
+)
+
+/** AI 生成学习路径响应信封 */
+@Serializable
+data class GenerateLearningPathResponseDto(
+    val success: Boolean = false,
+    val code: String? = null,
+    val message: String? = null,
+    val data: GeneratedLearningPathDto? = null
 )
 
 /** GET api/episodes/search-for-path：信封 { success, data: PathEpisodeSearchDto[] } */

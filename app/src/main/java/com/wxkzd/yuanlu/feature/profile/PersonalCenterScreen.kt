@@ -33,7 +33,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
@@ -82,6 +84,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,7 +113,8 @@ private enum class CenterTab(val label: String) {
 @Composable
 fun PersonalCenterRoute(
     viewModel: UserProfileViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenLearningReport: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -138,11 +142,11 @@ fun PersonalCenterRoute(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // ---- 顶部栏：返回 + 标题 ----
+            // ---- 顶部栏：返回 + 居中标题（与我的收藏页对齐） ----
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                    .height(48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
@@ -153,9 +157,12 @@ fun PersonalCenterRoute(
                 }
                 Text(
                     text = "个人中心",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(48.dp))
             }
 
             PullToRefreshBox(
@@ -168,6 +175,7 @@ fun PersonalCenterRoute(
                     onRetry = viewModel::retry,
                     onChangeWeek = viewModel::changeWeek,
                     onOpenEdit = viewModel::openEdit,
+                    onOpenLearningReport = onOpenLearningReport,
                     onBindPhone = viewModel::openBindPhoneSheet,
                     onBindEmail = viewModel::openBindEmailSheet,
                     onDeleteAccount = viewModel::openDeleteConfirm,
@@ -245,6 +253,7 @@ private fun PersonalCenterContent(
     onRetry: () -> Unit,
     onChangeWeek: (Int) -> Unit,
     onOpenEdit: () -> Unit,
+    onOpenLearningReport: () -> Unit,
     onBindPhone: () -> Unit,
     onBindEmail: () -> Unit,
     onDeleteAccount: () -> Unit,
@@ -280,6 +289,10 @@ private fun PersonalCenterContent(
                     CenterTab.JOURNEY -> {
                         StatsOverviewSection(state)
                         ActivityChartCard(state, onChangeWeek)
+                        LearningReportEntryCard(
+                            isPremium = state.isPremium,
+                            onClick = onOpenLearningReport
+                        )
                     }
                     CenterTab.ACHIEVEMENTS -> {
                         MilestoneRoadmapCard(state)
@@ -1307,5 +1320,79 @@ private fun ProfileCard(
             .let { if (onClick != null) it.clickable { onClick() } else it }
     ) {
         Box { content() }
+    }
+}
+
+/**
+ * 个人中心「旅程数据」底部学习报表入口卡（复刻小程序 pages/profile/index）：
+ * PRO 展示「近7天简报·全年的趋势、热力图与智能建议」，免费展示「近7天简报·升级PRO解锁全年报表」。
+ */
+@Composable
+private fun LearningReportEntryCard(
+    isPremium: Boolean,
+    onClick: () -> Unit
+) {
+    ProfileCard(onClick = onClick) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(Color(0xFF4F46E5).copy(alpha = 0.12f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.BarChart,
+                    contentDescription = null,
+                    tint = Color(0xFF4F46E5),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "学习报表",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (!isPremium) {
+                        Text(
+                            text = "PRO",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFB45309),
+                            modifier = Modifier
+                                .background(Color(0xFFFFFBEB), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isPremium) {
+                        "近7天简报·全年的趋势、热力图与智能建议"
+                    } else {
+                        "近7天简报·升级PRO解锁全年报表"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            )
+        }
     }
 }

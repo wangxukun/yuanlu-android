@@ -29,6 +29,15 @@ import kotlinx.serialization.Serializable
 /** 个人中心（旅程数据/里程碑/最近听过/账号与安全），需登录 */
 @Serializable data object PersonalCenterNav : NavKey
 
+/** 学习报表（近 7 天简报 + PRO 月/季/年趋势、全年热力图与智能建议），需登录 */
+@Serializable data object LearningReportNav : NavKey
+
+/** 关注公众号 / 关于远路播客（复刻小程序 pages/about/index） */
+@Serializable data object OfficialAccountNav : NavKey
+
+/** 帮助与支持 / 联系我们（复刻小程序 pages/contact/index） */
+@Serializable data object ContactSupportNav : NavKey
+
 /** 我的收藏（播客系列/单集双 Tab，复刻 Web /library/favorites），需登录 */
 @Serializable data object FavoritesNav : NavKey
 

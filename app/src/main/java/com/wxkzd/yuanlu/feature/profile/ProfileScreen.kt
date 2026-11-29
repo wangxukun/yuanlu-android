@@ -18,16 +18,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.School
@@ -80,7 +79,7 @@ fun ProfileScreen(
     onOpenFavorites: () -> Unit = {},
     onOpenListeningHistory: () -> Unit = {},
     onOpenLearningPaths: () -> Unit = {},
-    onOpenPronunciationNotebook: () -> Unit = {}
+    onOpenOfficialAccount: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val userCenterState by userProfileViewModel.uiState.collectAsStateWithLifecycle()
@@ -95,6 +94,7 @@ fun ProfileScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshSubscription()
+        viewModel.refreshStats()
     }
 
     // 个人中心保存资料后（revision 自增）刷新本页用户卡（对齐 Web updateSession 后 fetchProfile）
@@ -123,14 +123,15 @@ fun ProfileScreen(
                 } else {
                     UserCard(
                         uiState = uiState,
+                        onClick = onOpenPersonalCenter,
                         onRetry = viewModel::retry
                     )
+                    MineStatsDashboard(stats = uiState.stats)
                 }
 
                 // ---- 学习与记录（仅登录） ----
                 if (isLoggedIn) {
                     MenuCard(title = "学习与记录") {
-                        MenuRow("发音弱项本", Icons.Filled.Mic, MaterialTheme.colorScheme.tertiary) { onOpenPronunciationNotebook() }
                         MenuRow("学习路径", Icons.Filled.School, MaterialTheme.colorScheme.primary) { onOpenLearningPaths() }
                         MenuRow("收听历史", Icons.Filled.History, MaterialTheme.colorScheme.secondary) { onOpenListeningHistory() }
                         MenuRow("我的收藏", Icons.Filled.Bookmark, Color(0xFFB96F0F)) { onOpenFavorites() }
@@ -140,7 +141,6 @@ fun ProfileScreen(
                 // ---- 账户与系统设置 ----
                 MenuCard(title = "账户与系统设置") {
                     if (isLoggedIn) {
-                        MenuRow("个人中心", Icons.Filled.Person, MaterialTheme.colorScheme.primary) { onOpenPersonalCenter() }
                         MenuRow("我的订阅", Icons.Filled.CreditCard, MaterialTheme.colorScheme.secondary) { comingSoon("我的订阅") }
                         if (uiState.subscription?.role == "ADMIN") {
                             MenuRow("控制台", Icons.Filled.Computer, MaterialTheme.colorScheme.error) { comingSoon("控制台") }
@@ -185,7 +185,7 @@ fun ProfileScreen(
                             showClearCacheDialog = true
                         }
                     }
-                    MenuRow("帮助与支持", Icons.AutoMirrored.Filled.HelpOutline, MaterialTheme.colorScheme.tertiary) { comingSoon("帮助与支持") }
+                    MenuRow("关注公众号", Icons.Filled.Campaign, MaterialTheme.colorScheme.primary) { onOpenOfficialAccount() }
                 }
 
                 // ---- 退出登录（仅登录） ----
@@ -308,11 +308,17 @@ private fun GuestCard(onClick: () -> Unit) {
 }
 
 @Composable
-private fun UserCard(uiState: ProfileUiState, onRetry: () -> Unit) {
+private fun UserCard(
+    uiState: ProfileUiState,
+    onClick: () -> Unit,
+    onRetry: () -> Unit
+) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(20.dp),
@@ -402,6 +408,12 @@ private fun UserCard(uiState: ProfileUiState, onRetry: () -> Unit) {
                     else -> UserCardTextShimmer()
                 }
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            )
         }
     }
 }
@@ -546,4 +558,91 @@ private fun ThemeModeDialog(
             androidx.compose.material3.TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+/**
+ * 「我的」1×4 核心统计看板（对齐小程序 pages/mine/index）：
+ * 收听分钟（m）/ 掌握生词 / 收藏句子 / 连续打卡（天）。
+ */
+@Composable
+private fun MineStatsDashboard(
+    stats: com.wxkzd.yuanlu.domain.model.ProfileStats?
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MineStatCell(
+                value = stats?.totalListeningMinutes?.toString() ?: "--",
+                unit = "m",
+                label = "收听分钟",
+                modifier = Modifier.weight(1f)
+            )
+            MineStatCell(
+                value = stats?.wordsLearned?.toString() ?: "--",
+                unit = "",
+                label = "掌握生词",
+                modifier = Modifier.weight(1f)
+            )
+            MineStatCell(
+                value = stats?.savedSentenceCount?.toString() ?: "--",
+                unit = "",
+                label = "收藏句子",
+                modifier = Modifier.weight(1f)
+            )
+            MineStatCell(
+                value = stats?.streakDays?.toString() ?: "--",
+                unit = "天",
+                label = "连续打卡",
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MineStatCell(
+    value: String,
+    unit: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            if (unit.isNotEmpty() && value != "--") {
+                Spacer(modifier = Modifier.width(2.dp))
+                Text(
+                    text = unit,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
 }

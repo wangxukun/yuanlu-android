@@ -60,6 +60,10 @@ interface AuthRepository {
     /** 每日活动图表：weekOffset 0=本周 1=上周 */
     suspend fun getWeeklyActivity(weekOffset: Int): Result<List<WeeklyActivityItem>>
 
+    /** 学习报表（免费近 7 天，PRO 近 365 天） */
+    suspend fun getLearningReport(): Result<com.wxkzd.yuanlu.domain.model.LearningReportData> =
+        Result.Success(com.wxkzd.yuanlu.domain.model.LearningReportData())
+
     /**
      * 上报增量收听秒数（POST api/auth/update-activity，需登录）。
      * 服务端累加 user_daily_activity.listeningSeconds 并驱动每日打卡判定；
@@ -86,4 +90,8 @@ interface AuthRepository {
 
     /** 注销账号：服务端级联删除全部数据；成功后调用方需清理本地会话（logout） */
     suspend fun deleteAccount(): Result<Unit>
+
+    /** 帮助与支持 / 联系我们留言提交（POST api/contact，匿名可提交） */
+    suspend fun submitContact(email: String, subject: String, message: String): Result<Unit> =
+        Result.Success(Unit)
 }

@@ -263,4 +263,8 @@ interface ContentRepository {
 
     /** 添加剧集弹窗的剧集搜索（GET api/episode/search-for-path，published 最多 20 条） */
     suspend fun searchEpisodesForPath(query: String): Result<List<PathEpisodeSearchItem>>
+
+    /** PRO 会员 AI 生成学习路径（POST api/learning-paths/generate） */
+    suspend fun generateLearningPath(topic: String): Result<com.wxkzd.yuanlu.domain.model.GeneratedLearningPath> =
+        Result.Error(501, "未实现")
 }

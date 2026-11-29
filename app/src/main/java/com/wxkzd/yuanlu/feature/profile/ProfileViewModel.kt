@@ -7,6 +7,7 @@ import com.wxkzd.yuanlu.core.auth.TokenSource
 import com.wxkzd.yuanlu.core.media.CacheUsage
 import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
 import com.wxkzd.yuanlu.core.network.Result
+import com.wxkzd.yuanlu.domain.model.ProfileStats
 import com.wxkzd.yuanlu.domain.model.UserProfile
 import com.wxkzd.yuanlu.domain.repository.AuthRepository
 import com.wxkzd.yuanlu.domain.repository.SubscriptionStatus
@@ -28,6 +29,8 @@ data class ProfileUiState(
     val error: String? = null,
     val profile: UserProfile? = null,
     val subscription: SubscriptionStatus? = null,
+    /** 「我的」1×4 核心统计（收听分钟/掌握生词/收藏句子/连续打卡），未登录为 null */
+    val stats: ProfileStats? = null,
     /** 设备本地离线音频缓存用量（未登录亦可见可清理，对齐小程序 pages/mine/index） */
     val offlineCacheUsage: CacheUsage = CacheUsage()
 )
@@ -53,6 +56,7 @@ class ProfileViewModel @Inject constructor(
     private var sessionToken: String? = null
     private var profileJob: Job? = null
     private var subscriptionJob: Job? = null
+    private var statsJob: Job? = null
 
     init {
         downloadManager?.let { manager ->
@@ -69,12 +73,28 @@ class ProfileViewModel @Inject constructor(
                 sessionToken = nextToken
                 profileJob?.cancel()
                 subscriptionJob?.cancel()
+                statsJob?.cancel()
                 val currentUsage = _uiState.value.offlineCacheUsage
                 _uiState.value = ProfileUiState(offlineCacheUsage = currentUsage)
                 if (nextToken != null) {
                     load()
                     refreshSubscription()
+                    refreshStats()
                 }
+            }
+        }
+    }
+
+    /** 静默刷新「我的」1×4 核心统计，失败保留旧值不打断浏览 */
+    fun refreshStats() {
+        val requestToken = sessionToken ?: return
+        if (statsJob?.isActive == true) return
+        statsJob = viewModelScope.launch {
+            val result = authRepository.getStatsOverview()
+            ensureActive()
+            if (sessionToken != requestToken) return@launch
+            if (result is Result.Success) {
+                _uiState.update { it.copy(stats = result.data) }
             }
         }
     }
@@ -113,6 +133,7 @@ class ProfileViewModel @Inject constructor(
     fun retry() {
         load()
         refreshSubscription()
+        refreshStats()
     }
 
     fun load() {
@@ -140,6 +161,7 @@ class ProfileViewModel @Inject constructor(
     fun refresh() {
         if (sessionToken == null || profileJob?.isActive == true) return
         refreshSubscription()
+        refreshStats()
         _uiState.update { it.copy(isRefreshing = true) }
         profileJob = viewModelScope.launch {
             val result = authRepository.getProfile()

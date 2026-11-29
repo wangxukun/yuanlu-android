@@ -67,6 +67,7 @@ fun MainScreen(
     onOpenListeningHistory: () -> Unit = {},
     onOpenLearningPaths: () -> Unit = {},
     onOpenPronunciationNotebook: () -> Unit = {},
+    onOpenOfficialAccount: () -> Unit = {},
     onOpenSentenceDeck: () -> Unit = {},
     onOpenSentenceShadowing: (sentenceId: Int, subtitleId: Int?) -> Unit = { _, _ -> },
     onOpenWeaknessPractice: () -> Unit = {},
@@ -153,7 +154,7 @@ fun MainScreen(
                     onOpenFavorites = onOpenFavorites,
                     onOpenListeningHistory = onOpenListeningHistory,
                     onOpenLearningPaths = onOpenLearningPaths,
-                    onOpenPronunciationNotebook = onOpenPronunciationNotebook
+                    onOpenOfficialAccount = onOpenOfficialAccount
                 )
             }
         }

@@ -10,9 +10,12 @@ import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.LearningPathEpisode
 import com.wxkzd.yuanlu.domain.model.PathEpisodeSearchItem
+import com.wxkzd.yuanlu.domain.repository.AuthRepository
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +55,8 @@ class LearningPathDetailViewModel @Inject constructor(
     private val playerController: PlayerController,
     private val tokenStore: TokenStore,
     private val learningPathCenter: LearningPathCenter,
-    private val localProgressStore: LocalProgressStore
+    private val localProgressStore: LocalProgressStore,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LearningPathDetailUiState())
@@ -73,12 +77,24 @@ class LearningPathDetailViewModel @Inject constructor(
         loadedPathId = pathId
         _uiState.value = LearningPathDetailUiState()
         viewModelScope.launch {
-            val role = tokenStore.roleFlow.first()
-            when (val result = contentRepository.getLearningPath(pathId)) {
+            val (role, detailResult, subResult) = coroutineScope {
+                val r = async { tokenStore.roleFlow.first() }
+                val d = async { contentRepository.getLearningPath(pathId) }
+                val s = async { authRepository.getSubscriptionStatus() }
+                Triple(r.await(), d.await(), s.await())
+            }
+            val effectiveRole = when {
+                role == "ADMIN" -> "ADMIN"
+                (subResult as? Result.Success)?.data?.let {
+                    com.wxkzd.yuanlu.core.auth.Permissions.isMember(it.role)
+                } == true -> "PREMIUM"
+                else -> "USER"
+            }
+            when (detailResult) {
                 is Result.Success -> _uiState.update {
-                    it.copy(isLoading = false, error = null, detail = result.data, userRole = role)
+                    it.copy(isLoading = false, error = null, detail = detailResult.data, userRole = effectiveRole)
                 }
-                is Result.Error -> _uiState.update { it.copy(isLoading = false, error = result.message) }
+                is Result.Error -> _uiState.update { it.copy(isLoading = false, error = detailResult.message) }
                 Result.NetworkError -> _uiState.update { it.copy(isLoading = false, error = "网络连接失败") }
             }
         }

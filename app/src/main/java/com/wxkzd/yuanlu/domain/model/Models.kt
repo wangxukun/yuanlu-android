@@ -295,10 +295,37 @@ data class UserProfile(
 /** 个人中心旅程概览统计（GET api/user/stats/overview，裸对象） */
 data class ProfileStats(
     val totalHours: Double = 0.0,
+    /** 后端原始累计收听秒数，优先用于计算「我的」收听分钟（避免 0.1h 舍入误差） */
+    val totalListeningSeconds: Long = 0L,
+    val savedSentenceCount: Int = 0,
     val streakDays: Int = 0,
     val wordsLearned: Int = 0,
     val speechEvalCount: Int = 0,
-    val speechHighScoreCount: Int = 0
+    val speechHighScoreCount: Int = 0,
+    val bestPronunciation: Int = 0
+) {
+    /** 累计收听分钟：优先使用 totalListeningSeconds，否则回退 totalHours * 60 */
+    val totalListeningMinutes: Int
+        get() = if (totalListeningSeconds > 0L) {
+            (totalListeningSeconds / 60L).toInt()
+        } else {
+            kotlin.math.round(totalHours * 60.0).toInt()
+        }
+}
+
+/** 学习报告单日记录（GET api/user/stats/learning-report） */
+data class LearningReportDay(
+    val date: String,
+    val minutes: Int = 0,
+    val wordsLearned: Int = 0,
+    val isActive: Boolean = false
+)
+
+/** 学习报告数据（免费近 7 天，PRO 近 365 天） */
+data class LearningReportData(
+    val days: List<LearningReportDay> = emptyList(),
+    val streakDays: Int = 0,
+    val dailyGoalMins: Int = 20
 )
 
 /** 每周活动图表的每日数据项（GET api/user/stats/weekly-activity） */
@@ -448,5 +475,12 @@ data class PathEpisodeSearchItem(
     /** 所属播客名 */
     val author: String = "",
     val duration: Int = 0
+)
+
+/** AI 生成学习路径响应结果（POST api/learning-paths/generate） */
+data class GeneratedLearningPath(
+    val pathId: Int,
+    val pathName: String,
+    val itemCount: Int
 )
 

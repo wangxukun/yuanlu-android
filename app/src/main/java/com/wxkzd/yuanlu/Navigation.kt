@@ -184,6 +184,7 @@ private fun AppNavHost(
                         onOpenListeningHistory = { open(ListeningHistoryNav) },
                         onOpenLearningPaths = { open(LearningPathsNav) },
                         onOpenPronunciationNotebook = { open(PronunciationNotebookNav) },
+                        onOpenOfficialAccount = { open(OfficialAccountNav) },
                         onOpenSentenceDeck = { open(SentenceDeckNav()) },
                         onOpenSentenceShadowing = { sentenceId, subtitleId ->
                             open(SentenceShadowingNav(sentenceId = sentenceId, subtitleId = subtitleId))
@@ -199,6 +200,26 @@ private fun AppNavHost(
                 entry<PersonalCenterNav> {
                     PersonalCenterRoute(
                         viewModel = userProfileViewModel,
+                        onBack = { back() },
+                        onOpenLearningReport = { open(LearningReportNav) }
+                    )
+                }
+                // 学习报表：复刻小程序 pages/profile/learning-report（近 7 天简报 + PRO 全年报表）
+                entry<LearningReportNav> {
+                    com.wxkzd.yuanlu.feature.profile.LearningReportRoute(
+                        onBack = { back() }
+                    )
+                }
+                // 关注公众号 / 关于远路播客（复刻小程序 pages/about/index）
+                entry<OfficialAccountNav> {
+                    com.wxkzd.yuanlu.feature.profile.OfficialAccountScreen(
+                        onBack = { back() },
+                        onOpenContact = { open(ContactSupportNav) }
+                    )
+                }
+                // 帮助与支持 / 联系我们（复刻小程序 pages/contact/index）
+                entry<ContactSupportNav> {
+                    com.wxkzd.yuanlu.feature.profile.ContactSupportRoute(
                         onBack = { back() }
                     )
                 }
@@ -480,6 +501,10 @@ internal fun parseDeepLinkToNavKey(
                 when {
                     type == "episode" && targetId != null -> PlayerNav(targetId)
                     type == "podcast" && targetId != null -> PodcastDetailNav(targetId)
+                    type == "library" &&
+                        cleanSegments.getOrNull(1)?.equals("learning-paths", ignoreCase = true) == true &&
+                        cleanSegments.getOrNull(2)?.toIntOrNull() != null ->
+                        LearningPathDetailNav(cleanSegments[2].toInt())
                     else -> null
                 }
             } else {

@@ -26,33 +26,40 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wxkzd.yuanlu.domain.model.LearningPathSummary
@@ -76,7 +83,6 @@ fun LearningPathsRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var isCreateDialogOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(toast) {
         toast?.let {
@@ -91,30 +97,24 @@ fun LearningPathsRoute(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
-        // ---- 顶部导航：返回 + 标题/副标题（对齐 Web 页头信息层级） ----
+        // ---- 顶部导航：返回 + 居中标题（与我的收藏页对齐） ----
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                .height(48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "学习路径",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "精心策划的课程和您专属的个人学习播放列表",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = "学习路径",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(48.dp))
         }
 
         when {
@@ -122,7 +122,8 @@ fun LearningPathsRoute(
             state.error != null -> ErrorBox(message = state.error!!, onRetry = viewModel::retry)
             else -> LearningPathsContent(
                 state = state,
-                onCreateClick = { isCreateDialogOpen = true },
+                onAiGenerateClick = viewModel::requestOpenAiDialog,
+                onCreateClick = viewModel::requestOpenCreateDialog,
                 onSelectTab = viewModel::selectTab,
                 onSearchQueryChange = viewModel::updateSearchQuery,
                 onRefresh = viewModel::refresh,
@@ -131,16 +132,48 @@ fun LearningPathsRoute(
         }
     }
 
-    // ---- 创建路径弹窗（模块二）----
-    if (isCreateDialogOpen) {
+    // ---- 手动创建路径弹窗 ----
+    if (state.isCreateDialogOpen) {
         LearningPathFormDialog(
             title = "创建新的学习路径",
             submitLabel = "创建路径",
             isSubmitting = state.isSubmitting,
-            onDismiss = { isCreateDialogOpen = false },
+            initialName = state.prefilledCreateName,
+            onDismiss = viewModel::dismissCreateDialog,
             onSubmit = { name, description, isPublic ->
-                viewModel.createPath(name, description, isPublic) {
-                    isCreateDialogOpen = false
+                viewModel.createPath(name, description, isPublic)
+            }
+        )
+    }
+
+    // ---- PRO AI 生成路径弹窗 ----
+    if (state.isAiDialogOpen) {
+        AiGeneratePathDialog(
+            isGenerating = state.isAiGenerating,
+            onDismiss = viewModel::dismissAiDialog,
+            onSubmit = viewModel::generateAiPath
+        )
+    }
+
+    // ---- PRO 会员引导弹窗（免费路径配额超限 / AI 生成） ----
+    if (state.proPromptTitle != null && state.proPromptMessage != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissProPrompt,
+            title = {
+                Text(
+                    text = state.proPromptTitle!!,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = state.proPromptMessage!!,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissProPrompt) {
+                    Text("知道了")
                 }
             }
         )
@@ -150,6 +183,7 @@ fun LearningPathsRoute(
 @Composable
 private fun LearningPathsContent(
     state: LearningPathsUiState,
+    onAiGenerateClick: () -> Unit,
     onCreateClick: () -> Unit,
     onSelectTab: (LearningPathsTab) -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -163,32 +197,73 @@ private fun LearningPathsContent(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ---- 绿色主按钮：+ 创建新路径 ----
+            // ---- 顶部双操作按钮：AI 生成路径（PRO）+ 创建新路径（对齐小程序） ----
             item(key = "create") {
-                Button(
-                    onClick = onCreateClick,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "创建新路径",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    val aiBg = if (state.isPremium) Color(0xFF4F46E5) else Color(0xFFFFFBEB)
+                    val aiFg = if (state.isPremium) Color.White else Color(0xFFB45309)
+                    Button(
+                        onClick = onAiGenerateClick,
+                        shape = RoundedCornerShape(12.dp),
+                        border = if (state.isPremium) null else androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            Color(0xFFFCD34D)
+                        ),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = aiBg,
+                            contentColor = aiFg
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (state.isPremium) "AI 生成路径" else "AI 生成 · PRO",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Button(
+                        onClick = onCreateClick,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "创建新路径",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -556,5 +631,132 @@ private fun DiscoverEmptyState() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun AiGeneratePathDialog(
+    isGenerating: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (topic: String) -> Unit
+) {
+    var topic by rememberSaveable { mutableStateOf("") }
+
+    Dialog(onDismissRequest = { if (!isGenerating) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(20.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color(0xFF4F46E5),
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "AI 生成学习路径",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "输入想精听的主题或学习目标，AI 自动筛选相关剧集编排路径（最多 200 字）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            BasicTextField(
+                value = topic,
+                onValueChange = { if (it.length <= 200) topic = it },
+                enabled = !isGenerating,
+                minLines = 3,
+                maxLines = 5,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                cursorBrush = SolidColor(Color(0xFF4F46E5)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                decorationBox = { inner ->
+                    if (topic.isEmpty()) {
+                        Text(
+                            text = "例如：职场英语沟通技巧、TED 科普入门、美式日常口语...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        )
+                    }
+                    inner()
+                }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "生成失败会自动切换到手动创建，主题会帮你预填好。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${topic.length}/200",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !isGenerating,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = { onSubmit(topic) },
+                    enabled = !isGenerating && topic.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF4F46E5),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                ) {
+                    if (isGenerating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("生成中...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("开始生成", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
     }
 }

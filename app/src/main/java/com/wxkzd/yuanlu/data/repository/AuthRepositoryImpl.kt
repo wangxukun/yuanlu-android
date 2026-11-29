@@ -288,6 +288,49 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun getLearningReport(): Result<com.wxkzd.yuanlu.domain.model.LearningReportData> {
+        return withContext(Dispatchers.IO) {
+            try {
+                Result.Success(api.learningReport().toDomain())
+            } catch (e: HttpException) {
+                Result.Error(e.code(), e.errorMessage())
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "学习报表加载失败")
+            }
+        }
+    }
+
+    override suspend fun submitContact(
+        email: String,
+        subject: String,
+        message: String
+    ): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val res = api.submitContact(
+                    com.wxkzd.yuanlu.data.remote.dto.ContactRequestDto(
+                        email = email,
+                        subject = subject,
+                        message = message
+                    )
+                )
+                if (res.success) {
+                    Result.Success(Unit)
+                } else {
+                    Result.Error(400, res.message ?: "发送失败，请稍后重试")
+                }
+            } catch (e: HttpException) {
+                Result.Error(e.code(), e.errorMessage())
+            } catch (e: IOException) {
+                Result.NetworkError
+            } catch (e: Exception) {
+                Result.Error(600, e.message ?: "发送过程中出现错误")
+            }
+        }
+    }
+
     // ---------- 账号与安全（绑定手机/邮箱 + 注销） ----------
 
     override suspend fun sendBindPhoneCode(phone: String): Result<SmsSendStatus> {
