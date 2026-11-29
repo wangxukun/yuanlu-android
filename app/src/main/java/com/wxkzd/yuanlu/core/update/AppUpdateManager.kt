@@ -295,8 +295,7 @@ class AppUpdateManager(
                         dialogState = UpdateDialogState.Error(
                             release = release,
                             isForce = isForce,
-                            message = e.message?.takeIf { msg -> msg.isNotBlank() }
-                                ?: "下载安装包失败，请稍后重试"
+                            message = AppUpdateCore.toFriendlyDownloadError(e)
                         )
                     )
                 }

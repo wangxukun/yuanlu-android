@@ -2,6 +2,7 @@ package com.wxkzd.yuanlu.core.update
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -23,15 +24,20 @@ fun interface ApkBinaryDownloader {
 
 /**
  * 纯净 OkHttp APK 下载器：
- * 不附带 AuthInterceptor / Authorization 头，严格遵守跨域阿里云 OSS 签名地址不透传用户凭证规范。
+ * - 不附带 AuthInterceptor / Authorization 头，严格遵守跨域媒体/下载不透传用户凭证规范；
+ * - 显式指定 Accept-Encoding: identity 保留准确 Content-Length 与原始字节流；
+ * - 对瞬时 TLS 握手/连接中断自动静默重试 1 次，降低移动网络波动失败率。
  */
 class OkHttpApkBinaryDownloader(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.MINUTES)
         .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
-        .build()
+        .build(),
+    private val maxTransientRetries: Int = 1,
+    private val retryBackoffMs: Long = 800L
 ) : ApkBinaryDownloader {
 
     override suspend fun download(
@@ -40,12 +46,46 @@ class OkHttpApkBinaryDownloader(
         expectedTotalBytes: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit
     ): Long = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(url).get().build()
+        var attempt = 0
+        while (true) {
+            try {
+                return@withContext downloadOnce(
+                    url = url,
+                    targetPartFile = targetPartFile,
+                    expectedTotalBytes = expectedTotalBytes,
+                    onProgress = onProgress
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (httpErr: ApkDownloadHttpException) {
+                throw httpErr
+            } catch (ioErr: IOException) {
+                if (attempt >= maxTransientRetries) throw ioErr
+                attempt++
+                delay(retryBackoffMs)
+                coroutineContext.ensureActive()
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        0L
+    }
+
+    private suspend fun downloadOnce(
+        url: String,
+        targetPartFile: File,
+        expectedTotalBytes: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit
+    ): Long {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept-Encoding", "identity")
+            .get()
+            .build()
         val call = client.newCall(request)
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("安装包下载失败（HTTP ${response.code}）")
+                    throw ApkDownloadHttpException(response.code)
                 }
                 val body = response.body ?: throw IOException("安装包响应为空")
                 val headerLength = body.contentLength()
@@ -88,7 +128,7 @@ class OkHttpApkBinaryDownloader(
                     }
                 }
                 onProgress(downloaded, totalBytes.coerceAtLeast(downloaded), 100)
-                downloaded
+                return downloaded
             }
         } catch (ce: CancellationException) {
             call.cancel()

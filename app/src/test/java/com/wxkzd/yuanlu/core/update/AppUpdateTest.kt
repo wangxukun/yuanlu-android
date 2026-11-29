@@ -256,4 +256,21 @@ class AppUpdateTest {
         assertEquals(0, prefs.ignored)
         assertTrue(manager.state.value.dialogState is UpdateDialogState.Available)
     }
+
+    @Test
+    fun toFriendlyDownloadError_hidesLowLevelSslPointersAndMapsChineseMessages() {
+        val sslMsg = AppUpdateCore.toFriendlyDownloadError(
+            javax.net.ssl.SSLHandshakeException(
+                "SSL handshake aborted: ssl=0x76c4b70c88: I/O error during system call, Connection reset by peer"
+            )
+        )
+        assertFalse(sslMsg.contains("ssl=0x"))
+        assertTrue(sslMsg.contains("安全连接"))
+
+        val httpMsg = AppUpdateCore.toFriendlyDownloadError(ApkDownloadHttpException(502))
+        assertTrue(httpMsg.contains("HTTP 502"))
+
+        val timeoutMsg = AppUpdateCore.toFriendlyDownloadError(java.net.SocketTimeoutException("read timed out"))
+        assertTrue(timeoutMsg.contains("超时"))
+    }
 }

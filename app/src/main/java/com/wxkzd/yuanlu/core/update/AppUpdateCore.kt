@@ -2,8 +2,19 @@ package com.wxkzd.yuanlu.core.update
 
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Locale
+import javax.net.ssl.SSLException
+
+class ApkDownloadHttpException(
+    val httpCode: Int,
+    override val message: String = "安装包下载失败（HTTP $httpCode）"
+) : IOException(message)
 
 data class AppVersionRelease(
     val latestVersionCode: Int,
@@ -140,6 +151,28 @@ object AppUpdateCore {
             bytes >= mb -> String.format(Locale.US, "%.1f MB", bytes / mb)
             bytes >= kb -> String.format(Locale.US, "%.0f KB", bytes / kb)
             else -> "$bytes B"
+        }
+    }
+
+    /**
+     * 将底层网络/TLS/HTTP 异常映射为简洁的中文用户提示，避免向界面暴露英文堆栈或内存地址。
+     */
+    fun toFriendlyDownloadError(error: Throwable): String {
+        return when (error) {
+            is ApkDownloadHttpException ->
+                "安装包下载失败（HTTP ${error.httpCode}），请稍后重试"
+            is UnknownHostException ->
+                "网络连接不可用，请检查网络设置后重试"
+            is SocketTimeoutException ->
+                "下载超时，请检查网络后重试"
+            is SSLException ->
+                "安全连接被中断，请稍后重试或切换网络"
+            is ConnectException, is SocketException ->
+                "网络连接中断，请重试下载"
+            is IOException ->
+                "下载安装包失败，请检查网络后重试"
+            else ->
+                "下载安装包失败，请稍后重试"
         }
     }
 }
