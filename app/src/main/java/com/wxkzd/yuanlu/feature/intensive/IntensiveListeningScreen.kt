@@ -62,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -116,6 +117,7 @@ import com.wxkzd.yuanlu.ui.components.ErrorBox
 import com.wxkzd.yuanlu.ui.components.LoadingBox
 import com.wxkzd.yuanlu.ui.components.PremiumModalDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** 迷你播放条内容高（2dp 进度线 + 60dp 行），随导航栏 inset 动态避让 */
 private val MiniBarHeight = 63.dp
@@ -128,6 +130,7 @@ private val MiniBarHeight = 63.dp
 fun IntensiveListeningRoute(
     episodeid: String,
     playbackPositionMs: Long,
+    scrollRequestToken: Int = 0,
     onBack: () -> Unit,
     onLogin: () -> Unit = {},
     onOpenSubscription: () -> Unit = {},
@@ -137,6 +140,7 @@ fun IntensiveListeningRoute(
         viewModel.load(episodeid, playbackPositionMs)
     }
     IntensiveListeningScreen(
+        scrollRequestToken = scrollRequestToken,
         onBack = onBack,
         onLogin = onLogin,
         onOpenSubscription = onOpenSubscription,
@@ -155,6 +159,7 @@ fun IntensiveListeningRoute(
  */
 @Composable
 fun IntensiveListeningScreen(
+    scrollRequestToken: Int = 0,
     onBack: () -> Unit,
     onLogin: () -> Unit = {},
     onOpenSubscription: () -> Unit = {},
@@ -206,21 +211,15 @@ fun IntensiveListeningScreen(
             uiState.error != null -> ErrorBox(message = uiState.error!!, onRetry = viewModel::retry)
             uiState.episode == null -> EmptyBox("未找到该剧集")
             else -> {
-                // ---- 顶栏：返回 / 精读·听写 Tab / 关闭（复刻 Web 精听头部） ----
+                // ---- 顶栏：居中「精读·听写」Tab / 右上角关闭 ----
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.Filled.KeyboardArrowDown,
-                            contentDescription = "返回",
-                            tint = if (isDarkAppearance()) Ink400 else Ink500,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
+                    // 左侧对称占位，保持模式 Tab 水平居中
+                    Spacer(modifier = Modifier.size(48.dp))
                     ModeTabs(
                         mode = uiState.transcriptMode,
                         onSelect = viewModel::setTranscriptMode,
@@ -287,6 +286,7 @@ fun IntensiveListeningScreen(
                         SubtitleList(
                             subtitles = uiState.subtitles,
                             activeIndex = activeIndex,
+                            scrollRequestToken = scrollRequestToken,
                             isPlaying = playerState.isPlaying,
                             positionSec = playerState.currentPosition / 1000.0,
                             showTranslation = uiState.showTranslation,
@@ -471,6 +471,7 @@ private fun ModeTab(
 private fun SubtitleList(
     subtitles: List<Subtitle>,
     activeIndex: Int,
+    scrollRequestToken: Int = 0,
     isPlaying: Boolean,
     positionSec: Double,
     showTranslation: Boolean,
@@ -492,17 +493,45 @@ private fun SubtitleList(
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var hasDoneInitialScroll by remember { mutableStateOf(false) }
 
     // 听写模式跟随显式 dictationIndex（位置推导在字幕 gap 间会闪跳）
     val followIndex = if (transcriptMode == TranscriptMode.DICTATE) dictationIndex ?: activeIndex else activeIndex
+
+    // 进入精听页（含单例复入）且字幕就绪后，等待首帧布局完成立即定位到当前播放句
+    LaunchedEffect(subtitles.size, scrollRequestToken) {
+        if (subtitles.isEmpty()) return@LaunchedEffect
+        val viewport = snapshotFlow { listState.layoutInfo.viewportSize.height }
+            .first { it > 0 }
+            .toFloat()
+        val initialIdx = followIndex.takeIf { it in subtitles.indices }
+            ?: if (positionSec > 0.0) {
+                subtitles.indexOfLast { it.start <= positionSec }.coerceAtLeast(0)
+            } else {
+                -1
+            }
+        if (initialIdx in subtitles.indices) {
+            val anchor = (viewport * 0.3f).toInt()
+            listState.scrollToItem(initialIdx, scrollOffset = -anchor)
+            hasDoneInitialScroll = true
+        }
+    }
+
     LaunchedEffect(followIndex) {
-        if (followIndex < 0) return@LaunchedEffect
-        val viewport = listState.layoutInfo.viewportSize.height.toFloat()
-        if (viewport <= 0) return@LaunchedEffect
+        if (followIndex !in subtitles.indices) return@LaunchedEffect
+        val viewport = snapshotFlow { listState.layoutInfo.viewportSize.height }
+            .first { it > 0 }
+            .toFloat()
+        if (!hasDoneInitialScroll) {
+            val anchor = (viewport * 0.3f).toInt()
+            listState.scrollToItem(followIndex, scrollOffset = -anchor)
+            hasDoneInitialScroll = true
+            return@LaunchedEffect
+        }
         val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == followIndex }
         if (visible == null) {
             // 不在视口内：直接滚到目标位（当前句顶部停在视口 30% 处）
-            val anchor = with(density) { (viewport * 0.3f).toInt() }
+            val anchor = (viewport * 0.3f).toInt()
             listState.animateScrollToItem(followIndex, scrollOffset = -anchor)
         } else {
             val safetyTop = with(density) { 120.dp.toPx() }
@@ -714,12 +743,34 @@ private fun SubtitleRow(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(subtitle.id) {
+                    .pointerInput(subtitle.id, spans, seekEnabled) {
                         detectTapGestures { pos ->
-                            val layout = textLayout ?: return@detectTapGestures
+                            val layout = textLayout
+                            if (layout == null || annotated.isEmpty()) {
+                                if (seekEnabled) onClick()
+                                return@detectTapGestures
+                            }
+                            val line = layout.getLineForVerticalPosition(pos.y)
+                            val lineLeft = layout.getLineLeft(line)
+                            val lineRight = layout.getLineRight(line)
+                            // 点击在行首/行尾空白处：播放当前句对应音频，不触发查词
+                            if (pos.x < lineLeft || pos.x > lineRight) {
+                                if (seekEnabled) onClick()
+                                return@detectTapGestures
+                            }
                             val offset = layout.getOffsetForPosition(pos)
-                            spans.firstOrNull { offset >= it.start && offset <= it.end + 1 }
-                                ?.let { onWordClick(it.word, it.timeStart) }
+                            val charIndex = offset.coerceIn(0, annotated.lastIndex)
+                            val charBox = layout.getBoundingBox(charIndex)
+                            val hitWord = if (pos.x >= charBox.left && pos.x <= charBox.right) {
+                                spans.firstOrNull { charIndex in it.start..it.end }
+                            } else {
+                                null
+                            }
+                            if (hitWord != null) {
+                                onWordClick(hitWord.word, hitWord.timeStart)
+                            } else if (seekEnabled) {
+                                onClick()
+                            }
                         }
                     }
             )

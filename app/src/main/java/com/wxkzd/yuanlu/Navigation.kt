@@ -179,12 +179,24 @@ private fun AppNavHost(
     var mainSelectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     var isFullScreenPlayerOpen by rememberSaveable { mutableStateOf(false) }
+    var intensiveScrollRequestToken by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(hasTrack) {
         // 无在播音轨时兜底收起全屏播放器
         if (!hasTrack) isFullScreenPlayerOpen = false
     }
 
     fun open(key: NavKey) {
+        if (key is IntensiveListeningNav) {
+            val top = backStack.lastOrNull()
+            if (top is IntensiveListeningNav && top.episodeid == key.episodeid) {
+                // 单例模式：当前栈顶已是该剧集精听页，不重复入栈，仅触发立即滚动定位
+                intensiveScrollRequestToken++
+                return
+            }
+            // 移除历史栈中所有精听页实例，保证全栈至多存在 1 个精听页
+            backStack.removeAll { it is IntensiveListeningNav }
+            intensiveScrollRequestToken++
+        }
         backStack.add(key)
     }
 
@@ -478,11 +490,12 @@ private fun AppNavHost(
                         onOpenSubscription = { open(SubscriptionNav) }
                     )
                 }
-                // 精听页：全屏播放器「精听模式」按钮携带进度进入
+                // 精听页：全屏播放器字幕按钮携带进度进入（单例）
                 entry<IntensiveListeningNav> { key ->
                     IntensiveListeningRoute(
                         episodeid = key.episodeid,
                         playbackPositionMs = key.positionMs,
+                        scrollRequestToken = intensiveScrollRequestToken,
                         onBack = { back() },
                         onLogin = onLogin,
                         onOpenSubscription = { open(SubscriptionNav) }
@@ -523,7 +536,11 @@ private fun AppNavHost(
                 state = playerState,
                 onTogglePlay = shellViewModel::togglePlayPause,
                 onClick = { isFullScreenPlayerOpen = true },
-                onClose = shellViewModel::stop,
+                onClose = {
+                    shellViewModel.stop()
+                    // 关闭底部播放条时同步关闭精听模式页面
+                    backStack.removeAll { it is IntensiveListeningNav }
+                },
                 modifier = Modifier.padding(bottom = if (topKey is Main) BOTTOM_NAV_HEIGHT else 0.dp),
                 // Main Tab 的 NavigationBar 已消费手势区 inset；其余页面由迷你条自处理（背景仍铺满）
                 applyNavigationInsets = topKey !is Main
@@ -545,7 +562,10 @@ private fun AppNavHost(
             FullScreenPlayerScreen(
                 state = playerState,
                 onCollapse = { isFullScreenPlayerOpen = false },
-                onClosePlayer = shellViewModel::stop,
+                onClosePlayer = {
+                    shellViewModel.stop()
+                    backStack.removeAll { it is IntensiveListeningNav }
+                },
                 onTogglePlay = shellViewModel::togglePlayPause,
                 onSeekTo = shellViewModel::seekTo,
                 onOpenEpisode = { episodeid ->

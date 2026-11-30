@@ -85,9 +85,9 @@ class FullScreenPlayerQueueTest {
             }
         }
 
-        // 1. 初始展示第一集与队列数量
+        // 1. 初始展示第一集与底部播放列表图标
         composeTestRule.onNodeWithText("Episode Alpha").assertIsDisplayed()
-        composeTestRule.onNodeWithText("播放列表 (3)").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithContentDescription("播放列表").assertIsDisplayed().performClick()
 
         // 2. 弹层展示全部队列与「正在播放」状态，点击第二集切播并收起弹层
         composeTestRule.waitUntil(5_000) {
