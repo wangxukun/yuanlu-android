@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wxkzd.yuanlu.core.auth.TokenStore
+import com.wxkzd.yuanlu.core.datastore.SettingsStore
 import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
 import com.wxkzd.yuanlu.core.media.LocalProgressStore
 import com.wxkzd.yuanlu.core.media.LoopMode
@@ -21,6 +22,8 @@ import com.wxkzd.yuanlu.feature.sentence.SentenceCenter
 import com.wxkzd.yuanlu.feature.vocabulary.WordLookupController
 import com.wxkzd.yuanlu.feature.vocabulary.WordSheetState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +39,13 @@ import javax.inject.Inject
 /** 精听模式：精读（跟读）/ 听写（DictationItem），对齐 Web transcriptMode */
 enum class TranscriptMode { READ, DICTATE }
 
-/** 精听页 UI 状态：剧集 + 字幕（+音频直链）+ 阅读辅助开关 */
+/** 底部悬浮收藏反馈卡片状态（复刻小程序 sonner richColors success / plain removed） */
+sealed interface BookmarkToastState {
+    data class Saved(val quote: String, val sentence: SavedSentence?) : BookmarkToastState
+    data object Removed : BookmarkToastState
+}
+
+/** 精听页 UI 状态：剧集 + 字幕（+音频直链）+ 顶部工具栏三开关（持久化） */
 data class IntensiveUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
@@ -44,7 +53,13 @@ data class IntensiveUiState(
     /** null 表示音频不可用（游客仅 3 分钟字幕预览，起播被跳过） */
     val audioUrl: String? = null,
     val subtitles: List<Subtitle> = emptyList(),
-    /** 是否显示中文译文（右下角翻译浮动按钮切换，对齐 Web showTranslation，默认隐藏） */
+    /** 是否开启单词级扫光（顶部「逐词」开关，仅精读模式显示，默认开且持久化） */
+    val wordSweep: Boolean = true,
+    /** 是否开启自动跟随滚动（顶部「跟随」开关，默认开且持久化） */
+    val autoScroll: Boolean = true,
+    /** 重开「跟随」时递增，触发无条件立即滚回当前活动句 */
+    val forceScrollToken: Int = 0,
+    /** 是否显示中文译文（顶部「译文」开关，默认关且持久化） */
     val showTranslation: Boolean = false,
     /**
      * 单句循环锁定的字幕下标（对齐 Web loopingIndex）：null 关闭；
@@ -65,8 +80,8 @@ data class IntensiveUiState(
     val savedSubtitleIds: Set<Int> = emptySet(),
     /** 在途书签切换的字幕 ID */
     val pendingBookmarkIds: Set<Int> = emptySet(),
-    /** 刚收藏后待快速补充标签/笔记的句子 */
-    val quickTagBannerSentence: SavedSentence? = null,
+    /** 收藏/取消收藏底部悬浮反馈卡片（对齐小程序 il-toast，4s/2s 自动消失） */
+    val bookmarkToast: BookmarkToastState? = null,
     /** 正在编辑标签/笔记的句子（非空弹出 SentenceTagDrawer） */
     val editingSentence: SavedSentence? = null,
     val isSavingSentenceMeta: Boolean = false,
@@ -92,6 +107,7 @@ class IntensiveListeningViewModel @Inject constructor(
     private val playerController: PlayerController,
     private val contentRepository: ContentRepository,
     private val tokenStore: TokenStore,
+    private val settingsStore: SettingsStore,
     private val localProgressStore: LocalProgressStore,
     private val downloadManager: EpisodeDownloadManager,
     private val sentenceCenter: SentenceCenter
@@ -122,6 +138,9 @@ class IntensiveListeningViewModel @Inject constructor(
     /** 进入听写模式前的用户倍速（切回精读时恢复，而非硬编码 1x） */
     private var rateBeforeDictate = 1f
 
+    /** 收藏悬浮卡片自动消失定时器 */
+    private var bookmarkToastJob: Job? = null
+
     /** 点词查词共享控制器（与语音评测页同一套查词/保存口径） */
     private val wordLookup = WordLookupController(
         contentRepository = contentRepository,
@@ -135,6 +154,19 @@ class IntensiveListeningViewModel @Inject constructor(
     val wordSheet: StateFlow<WordSheetState?> get() = wordLookup.wordSheet
 
     init {
+        // 同步顶部工具行三开关持久化偏好（逐词/跟随/译文）
+        viewModelScope.launch {
+            settingsStore.intensiveToolbarPrefsFlow.collect { prefs ->
+                _uiState.update {
+                    it.copy(
+                        wordSweep = prefs.wordSweep,
+                        autoScroll = prefs.autoScroll,
+                        showTranslation = prefs.showTranslation
+                    )
+                }
+            }
+        }
+
         // 监听登录态：游客登录成功后自动恢复完整字幕与完整音频（对齐小程序登录后无缝恢复）
         viewModelScope.launch {
             tokenStore.tokenFlow.collect { token ->
@@ -187,7 +219,10 @@ class IntensiveListeningViewModel @Inject constructor(
         }
         viewModelScope.launch {
             sentenceCenter.messages.collect { msg ->
-                if (loadedEpisodeId != null) _toast.value = msg
+                // 收藏/取消收藏成功已由精听页专属悬浮 Toast 展示，避免重复弹出系统 Toast
+                if (loadedEpisodeId != null && msg != "已收藏该句子" && msg != "已取消收藏") {
+                    _toast.value = msg
+                }
             }
         }
 
@@ -241,13 +276,14 @@ class IntensiveListeningViewModel @Inject constructor(
             return
         }
         loadedEpisodeId = episodeid
-        val keepTranslation = _uiState.value.showTranslation
-        val keepGuest = _uiState.value.isGuest
+        val prev = _uiState.value
         _uiState.update {
             IntensiveUiState(
                 isLoading = true,
-                showTranslation = keepTranslation,
-                isGuest = keepGuest
+                wordSweep = prev.wordSweep,
+                autoScroll = prev.autoScroll,
+                showTranslation = prev.showTranslation,
+                isGuest = prev.isGuest
             )
         }
         viewModelScope.launch {
@@ -319,15 +355,17 @@ class IntensiveListeningViewModel @Inject constructor(
                 zhText = subtitle.textCn
             )
             if (res is Result.Success && res.data && !wasSaved) {
-                sentenceCenter.lastSavedSentence.value?.let { saved ->
-                    if (saved.episodeid == epId && saved.subtitleId == subtitle.id) {
-                        _uiState.update { it.copy(quickTagBannerSentence = saved) }
-                    }
-                }
+                val saved = sentenceCenter.lastSavedSentence.value
+                    ?.takeIf { it.episodeid == epId && it.subtitleId == subtitle.id }
+                showBookmarkToast(
+                    BookmarkToastState.Saved(
+                        quote = subtitle.textEn.take(32),
+                        sentence = saved
+                    ),
+                    durationMs = 4_000L
+                )
             } else if (res is Result.Success && !res.data) {
-                _uiState.update { s ->
-                    if (s.quickTagBannerSentence?.subtitleId == subtitle.id) s.copy(quickTagBannerSentence = null) else s
-                }
+                showBookmarkToast(BookmarkToastState.Removed, durationMs = 2_000L)
             } else if (res is Result.Error) {
                 val wallSource = com.wxkzd.yuanlu.ui.components.PremiumModalScenarios.sourceFromQuotaError(
                     httpCode = res.code,
@@ -342,13 +380,24 @@ class IntensiveListeningViewModel @Inject constructor(
         }
     }
 
-    fun openQuickTagEditor() {
-        val target = _uiState.value.quickTagBannerSentence ?: return
-        _uiState.update { it.copy(editingSentence = target, quickTagBannerSentence = null) }
+    private fun showBookmarkToast(toastState: BookmarkToastState, durationMs: Long) {
+        bookmarkToastJob?.cancel()
+        _uiState.update { it.copy(bookmarkToast = toastState) }
+        bookmarkToastJob = viewModelScope.launch {
+            delay(durationMs)
+            _uiState.update { it.copy(bookmarkToast = null) }
+        }
     }
 
-    fun dismissQuickTagBanner() {
-        _uiState.update { it.copy(quickTagBannerSentence = null) }
+    fun openQuickTagEditor() {
+        val saved = (_uiState.value.bookmarkToast as? BookmarkToastState.Saved)?.sentence ?: return
+        bookmarkToastJob?.cancel()
+        _uiState.update { it.copy(editingSentence = saved, bookmarkToast = null) }
+    }
+
+    fun dismissBookmarkToast() {
+        bookmarkToastJob?.cancel()
+        _uiState.update { it.copy(bookmarkToast = null) }
     }
 
     fun saveSentenceMeta(tags: List<String>, note: String?) {
@@ -395,11 +444,32 @@ class IntensiveListeningViewModel @Inject constructor(
         load(episodeid, resumePos)
     }
 
-    // ---------- 阅读辅助开关（右下角浮动按钮） ----------
+    // ---------- 顶部工具行三开关（持久化至 SettingsStore，对齐小程序 PREF_KEYS） ----------
+
+    /** 单词级扫光开关（仅精读模式显示） */
+    fun toggleWordSweep() {
+        val next = !_uiState.value.wordSweep
+        _uiState.update { it.copy(wordSweep = next) }
+        viewModelScope.launch { settingsStore.setIntensiveWordSweep(next) }
+    }
+
+    /** 跟随自动滚动开关：重开时递增 forceScrollToken 触发无条件滚回当前活动句 */
+    fun toggleAutoScroll() {
+        val next = !_uiState.value.autoScroll
+        _uiState.update {
+            it.copy(
+                autoScroll = next,
+                forceScrollToken = if (next) it.forceScrollToken + 1 else it.forceScrollToken
+            )
+        }
+        viewModelScope.launch { settingsStore.setIntensiveAutoScroll(next) }
+    }
 
     /** 显示/隐藏中文译文 */
     fun toggleTranslation() {
-        _uiState.update { it.copy(showTranslation = !it.showTranslation) }
+        val next = !_uiState.value.showTranslation
+        _uiState.update { it.copy(showTranslation = next) }
+        viewModelScope.launch { settingsStore.setIntensiveShowTranslation(next) }
     }
 
     // ---------- 精读 / 听写模式 ----------
@@ -477,12 +547,15 @@ class IntensiveListeningViewModel @Inject constructor(
     // ---------- 循环控制 ----------
 
     /**
-     * 单句循环：点击字幕行右下角循环图标，锁定/解锁该句。
-     * 锁定后由 init 中的收集器负责越界回跳。
+     * 单句循环：点击字幕行底栏循环按钮，锁定/解锁该句；开启时同步跳播该句（对齐小程序 onToggleLoop）。
      */
     fun toggleSentenceLoop(index: Int) {
+        val wasSame = _uiState.value.loopingIndex == index
         _uiState.update {
-            it.copy(loopingIndex = if (it.loopingIndex == index) null else index)
+            it.copy(loopingIndex = if (wasSame) null else index)
+        }
+        if (!wasSame) {
+            _uiState.value.subtitles.getOrNull(index)?.let { seekToSubtitle(it) }
         }
     }
 
@@ -532,6 +605,7 @@ class IntensiveListeningViewModel @Inject constructor(
             }
         }
         playerController.seekTo((subtitle.start * 1000).toLong())
+        playerController.resume()
     }
 
     private fun ensurePlayback(playbackPositionMs: Long) {
