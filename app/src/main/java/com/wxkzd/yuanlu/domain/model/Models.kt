@@ -116,7 +116,14 @@ data class TranscriptPdfFile(
     val fileName: String
 )
 
-/** AI 剧集精讲内容（GET /api/episode/deep-dive） */
+/** AI 剧集精讲原声引文定位（GET /api/episode/deep-dive?details=1） */
+data class DeepDiveSentenceSource(
+    val subtitleId: Int? = null,
+    val startTime: Double = 0.0,
+    val endTime: Double = 0.0
+)
+
+/** AI 剧集精讲内容（GET /api/episode/deep-dive?details=1） */
 data class DeepDiveVocabularyItem(
     val word: String,
     val phonetic: String? = null,
@@ -126,12 +133,16 @@ data class DeepDiveVocabularyItem(
 
 data class DeepDiveSentenceItem(
     val text: String,
-    val analysis: String
+    val analysis: String,
+    val translation: String? = null,
+    val source: DeepDiveSentenceSource? = null
 )
 
 data class DeepDiveShadowingItem(
     val text: String,
-    val reason: String? = null
+    val reason: String? = null,
+    val translation: String? = null,
+    val source: DeepDiveSentenceSource? = null
 )
 
 data class DeepDiveQuizItem(
@@ -237,8 +248,15 @@ data class SavedSentence(
     val clipDuration: Double? = null
 )
 
+data class SavedSentenceRange(
+    val startTime: Double,
+    val endTime: Double,
+    val enText: String
+)
+
 data class SentenceKeysResult(
     val subtitleIds: Set<Int> = emptySet(),
+    val ranges: List<SavedSentenceRange> = emptyList(),
     val allTags: List<String> = emptyList()
 )
 

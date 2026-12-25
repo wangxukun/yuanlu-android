@@ -1,5 +1,6 @@
 package com.wxkzd.yuanlu.feature.player
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import com.wxkzd.yuanlu.core.media.PlayerController
 import com.wxkzd.yuanlu.core.network.Result
 import com.wxkzd.yuanlu.domain.model.Comment
 import com.wxkzd.yuanlu.domain.model.DeepDiveContent
+import com.wxkzd.yuanlu.domain.model.DeepDiveSentenceSource
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.Subtitle
 import com.wxkzd.yuanlu.domain.model.TranscriptPdfFile
@@ -21,9 +23,13 @@ import com.wxkzd.yuanlu.domain.model.TranscriptPreview
 import com.wxkzd.yuanlu.domain.repository.AuthRepository
 import com.wxkzd.yuanlu.domain.repository.ContentRepository
 import com.wxkzd.yuanlu.feature.favorites.FavoriteCenter
+import com.wxkzd.yuanlu.feature.sentence.SentenceCenter
+import com.wxkzd.yuanlu.feature.vocabulary.WordLookupController
+import com.wxkzd.yuanlu.feature.vocabulary.WordSheetState
 import com.wxkzd.yuanlu.ui.components.isLoadableCoverUrl
 import com.wxkzd.yuanlu.ui.components.resolveEpisodeCoverUrl
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
@@ -62,7 +68,7 @@ data class EpisodeDetailUiState(
     val isTranslatingTitle: Boolean = false,
     val translatedDesc: String? = null,
     val isTranslatingDesc: Boolean = false,
-    // AI 精讲本集（PRO 专属，探测缓存→按需生成→四分类过滤与测验）
+    // AI 精讲本集（PRO 专属，探测缓存→按需生成→四分类过滤与测验 + 发音/原声朗读/词句收藏）
     val deepDiveContent: DeepDiveContent? = null,
     val isDeepDiveOpen: Boolean = false,
     val isDeepDiveLoading: Boolean = false,
@@ -70,6 +76,10 @@ data class EpisodeDetailUiState(
     val deepDiveError: String? = null,
     val deepDiveFilter: String = "all",
     val deepDiveQuizAnswers: Map<Int, Int> = emptyMap(),
+    val deepDiveSavedWords: Set<String> = emptySet(),
+    val deepDiveSavedSubtitleIds: Set<Int> = emptySet(),
+    val deepDiveSavedRanges: Set<String> = emptySet(),
+    val deepDivePendingSentenceKeys: Set<String> = emptySet(),
     // 互动讨论
     val comments: List<Comment> = emptyList(),
     val isLoadingComments: Boolean = true,
@@ -93,11 +103,13 @@ data class EpisodeDetailUiState(
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val playerController: PlayerController,
     private val contentRepository: ContentRepository,
     private val authRepository: AuthRepository,
     private val tokenStore: TokenStore,
     private val favoriteCenter: FavoriteCenter,
+    private val sentenceCenter: SentenceCenter,
     private val localProgressStore: LocalProgressStore,
     private val downloadManager: EpisodeDownloadManager
 ) : ViewModel() {
@@ -113,6 +125,23 @@ class PlayerViewModel @Inject constructor(
     /** 一次性提示（Toast），消费后置空 */
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
+
+    private val wordLookup = WordLookupController(
+        contentRepository = contentRepository,
+        tokenStore = tokenStore,
+        scope = viewModelScope,
+        onToast = { _toast.value = it },
+        onPremiumWall = ::openPremiumModal
+    )
+    val wordSheet: StateFlow<WordSheetState?> = wordLookup.wordSheet
+
+    private val deepDiveAudioPlayer = DeepDiveAudioPlayer(
+        appContext = appContext,
+        scope = viewModelScope,
+        onBeforePlay = { playerController.pause() },
+        onError = { _toast.value = it }
+    )
+    val deepDiveAudio: StateFlow<DeepDiveAudioState?> = deepDiveAudioPlayer.active
 
     /** 待执行的 PDF 打开/导出动作，UI 消费后置空 */
     private val _pendingPdfExport = MutableStateFlow<PendingPdfExport?>(null)
@@ -191,6 +220,49 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             favoriteCenter.messages.collect { _toast.value = it }
         }
+        viewModelScope.launch {
+            wordLookup.savedWords.collect { words ->
+                if (words != null) {
+                    _uiState.update { it.copy(deepDiveSavedWords = words) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                sentenceCenter.savedSubtitleIdsByEpisode,
+                sentenceCenter.savedRangesByEpisode,
+                sentenceCenter.pendingKeys,
+                sentenceCenter.pendingRangeKeys
+            ) { idsMap, rangesMap, pendingIds, pendingRanges ->
+                val epId = loadedEpisodeId ?: return@combine null
+                val ids = idsMap[epId] ?: emptySet()
+                val ranges = rangesMap[epId] ?: emptySet()
+                val pending = buildSet {
+                    pendingIds.filter { it.episodeid == epId }.forEach { add("cue-${it.subtitleId}") }
+                    pendingRanges.filter { it.episodeid == epId }.forEach { add(it.rangeKey) }
+                }
+                Triple(ids, ranges, pending)
+            }.collect { triple ->
+                if (triple != null) {
+                    _uiState.update {
+                        it.copy(
+                            deepDiveSavedSubtitleIds = triple.first,
+                            deepDiveSavedRanges = triple.second,
+                            deepDivePendingSentenceKeys = triple.third
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            var wasPlaying = false
+            playerController.playerState.map { it.isPlaying }.distinctUntilChanged().collect { playing ->
+                if (playing && !wasPlaying) {
+                    deepDiveAudioPlayer.stop()
+                }
+                wasPlaying = playing
+            }
+        }
     }
 
     fun refreshSubscriptionOnResume() {
@@ -234,21 +306,29 @@ class PlayerViewModel @Inject constructor(
      */
     fun load(episodeid: String, force: Boolean = false) {
         if (!force && loadedEpisodeId == episodeid && _uiState.value.episode != null) return
+        deepDiveAudioPlayer.stop()
         loadedEpisodeId = episodeid
         val initialDownloadState = downloadManager.stateOf(episodeid)
+        val initialSavedIds = sentenceCenter.savedSubtitleIdsByEpisode.value[episodeid] ?: emptySet()
+        val initialSavedRanges = sentenceCenter.savedRangesByEpisode.value[episodeid] ?: emptySet()
         _uiState.update {
             EpisodeDetailUiState(
                 isLoading = true,
                 isLoggedIn = it.isLoggedIn,
                 currentUserId = it.currentUserId,
                 userRole = authoritativeRole ?: jwtRole ?: it.userRole,
-                downloadState = initialDownloadState
+                downloadState = initialDownloadState,
+                deepDiveSavedWords = wordLookup.savedWords.value ?: it.deepDiveSavedWords,
+                deepDiveSavedSubtitleIds = initialSavedIds,
+                deepDiveSavedRanges = initialSavedRanges
             )
         }
         _subtitles.value = emptyList()
 
         if (_uiState.value.isLoggedIn) {
             refreshSubscriptionRole()
+            wordLookup.preloadSavedWords()
+            sentenceCenter.launchEpisodeKeysSync(episodeid)
         }
 
         viewModelScope.launch {
@@ -553,7 +633,7 @@ class PlayerViewModel @Inject constructor(
         playerController.seekTo((subtitle.start * 1000).toLong())
     }
 
-    // ---------- AI 精讲本集（探测缓存 → 生成/展开 → 过滤与测验） ----------
+    // ---------- AI 精讲本集（探测缓存 → 生成/展开 → 过滤与测验 + 发音/原声朗读/词句收藏） ----------
 
     fun onDeepDiveHeaderClick() {
         val state = _uiState.value
@@ -566,10 +646,17 @@ class PlayerViewModel @Inject constructor(
             return
         }
         if (state.deepDiveContent != null) {
-            _uiState.update { it.copy(isDeepDiveOpen = !it.isDeepDiveOpen) }
+            val nextOpen = !state.isDeepDiveOpen
+            if (!nextOpen) deepDiveAudioPlayer.stop()
+            _uiState.update { it.copy(isDeepDiveOpen = nextOpen) }
             return
         }
         loadDeepDive()
+    }
+
+    fun onCollapseDeepDive() {
+        deepDiveAudioPlayer.stop()
+        _uiState.update { it.copy(isDeepDiveOpen = false) }
     }
 
     fun onDeepDiveChipClick(chipKey: String) {
@@ -578,6 +665,7 @@ class PlayerViewModel @Inject constructor(
             onDeepDiveHeaderClick()
             return
         }
+        deepDiveAudioPlayer.stop()
         val nextFilter = if (state.deepDiveFilter == chipKey) "all" else chipKey
         _uiState.update { it.copy(deepDiveFilter = nextFilter, isDeepDiveOpen = true) }
     }
@@ -612,16 +700,20 @@ class PlayerViewModel @Inject constructor(
             _uiState.update { it.copy(isDeepDiveGenerating = !cached) }
 
             when (val res = contentRepository.getEpisodeDeepDive(epId)) {
-                is Result.Success -> _uiState.update {
-                    it.copy(
-                        deepDiveContent = res.data.content,
-                        isDeepDiveOpen = true,
-                        isDeepDiveLoading = false,
-                        isDeepDiveGenerating = false,
-                        deepDiveError = null,
-                        deepDiveFilter = "all",
-                        deepDiveQuizAnswers = emptyMap()
-                    )
+                is Result.Success -> {
+                    wordLookup.preloadSavedWords()
+                    sentenceCenter.launchEpisodeKeysSync(epId)
+                    _uiState.update {
+                        it.copy(
+                            deepDiveContent = res.data.content,
+                            isDeepDiveOpen = true,
+                            isDeepDiveLoading = false,
+                            isDeepDiveGenerating = false,
+                            deepDiveError = null,
+                            deepDiveFilter = "all",
+                            deepDiveQuizAnswers = emptyMap()
+                        )
+                    }
                 }
                 is Result.Error -> {
                     val msg = when (res.code) {
@@ -661,6 +753,105 @@ class PlayerViewModel @Inject constructor(
             if (questionIndex in state.deepDiveQuizAnswers) state
             else state.copy(deepDiveQuizAnswers = state.deepDiveQuizAnswers + (questionIndex to optionIndex))
         }
+    }
+
+    fun onPronounceDeepDiveWord(key: String, word: String, accent: String) {
+        deepDiveAudioPlayer.pronounce(key = key, word = word, accent = accent)
+    }
+
+    fun onPlayDeepDiveSentence(key: String, source: DeepDiveSentenceSource) {
+        val epId = loadedEpisodeId ?: return
+        val cached = downloadManager.getCachedFilePath(epId)
+        val normalizedLocal = cached?.let { raw ->
+            if (raw.startsWith("file://")) Uri.parse(raw).path ?: raw else raw
+        }
+        val audioSource = normalizedLocal
+            ?: _uiState.value.audioUrl?.takeIf { it.isNotBlank() }
+            ?: _uiState.value.episode?.audioUrl?.takeIf { it.isNotBlank() }
+        if (audioSource.isNullOrBlank()) {
+            _toast.value = "音频暂不可用，请稍后重试"
+            return
+        }
+        deepDiveAudioPlayer.playOriginalClip(
+            key = key,
+            audioSource = audioSource,
+            startTimeSec = source.startTime,
+            endTimeSec = source.endTime
+        )
+    }
+
+    fun stopDeepDiveAudio() {
+        deepDiveAudioPlayer.stop()
+    }
+
+    fun onDeepDiveWordLookup(
+        rawWord: String,
+        contextEn: String,
+        contextCn: String,
+        timestampSec: Double,
+        requireDefinition: Boolean
+    ) {
+        deepDiveAudioPlayer.stop()
+        wordLookup.onWordClick(
+            rawWord = rawWord,
+            contextEn = contextEn,
+            contextCn = contextCn,
+            timestampSec = timestampSec,
+            requireDefinition = requireDefinition
+        )
+    }
+
+    fun onSaveWordFromSheet() {
+        val epId = loadedEpisodeId ?: return
+        wordLookup.saveCurrentWord(epId)
+    }
+
+    fun onCloseWordSheet() {
+        wordLookup.closeWordSheet()
+    }
+
+    fun onToggleDeepDiveSentenceBookmark(
+        enText: String,
+        translation: String?,
+        source: DeepDiveSentenceSource
+    ) {
+        val epId = loadedEpisodeId ?: return
+        if (!_uiState.value.isLoggedIn) {
+            _toast.value = "请先登录后再收藏句子"
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val res = sentenceCenter.toggleSave(
+                    episodeid = epId,
+                    subtitleId = source.subtitleId,
+                    startTime = source.startTime,
+                    endTime = source.endTime,
+                    enText = enText,
+                    zhText = translation,
+                    matchByRange = source.subtitleId == null
+                )
+            ) {
+                is Result.Success -> {
+                    _toast.value = if (res.data) "已加入句子本" else "已取消收藏"
+                }
+                is Result.Error -> {
+                    if (res.code == 403) {
+                        openPremiumModal("sentence_quota")
+                    } else {
+                        _toast.value = res.message.ifBlank { "句子收藏失败，请重试" }
+                    }
+                }
+                Result.NetworkError -> {
+                    _toast.value = "网络错误，请重试"
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        deepDiveAudioPlayer.release()
+        super.onCleared()
     }
 
     // ---------- 翻译（标题/简介共用一套逻辑） ----------

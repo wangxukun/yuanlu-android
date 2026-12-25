@@ -66,7 +66,7 @@ import com.wxkzd.yuanlu.feature.player.isDarkAppearance
 
 /**
  * 查词弹层状态（对齐 Web VocabularyModal 所需数据）：
- * 由 [WordLookupController] 维护，精听 / 语音评测页面共用同一份查词口径。
+ * 由 [WordLookupController] 维护，精听 / 语音评测 / AI 精讲页面共用同一份查词口径。
  */
 data class WordSheetState(
     val word: String,
@@ -76,8 +76,14 @@ data class WordSheetState(
     val entry: DictEntry? = null,
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
-    val isSaved: Boolean = false
-)
+    val isSaved: Boolean = false,
+    val requireDefinition: Boolean = false
+) {
+    /** 对齐 Web canSaveLookup：难点词汇预扫点书签需词典返回中文释义后才可收藏 */
+    val canSave: Boolean
+        get() = !requireDefinition ||
+            (entry?.definitions?.any { it.meaningCn.isNotBlank() } == true)
+}
 
 /**
  * 查词弹层（复刻 Web VocabularyModal 移动端底部弹层形态）：
@@ -147,11 +153,13 @@ fun VocabularySheet(
                     color = titleColor,
                     modifier = Modifier.weight(1f)
                 )
+                val saveEnabled = !sheet.isLoading && !sheet.isSaving && !sheet.isSaved && sheet.canSave
                 Box(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
                         .clickable(
+                            enabled = saveEnabled,
                             onClickLabel = if (sheet.isSaved) "已在生词本中" else "保存生词"
                         ) { onSave() },
                     contentAlignment = Alignment.Center
@@ -162,7 +170,11 @@ fun VocabularySheet(
                         Icon(
                             imageVector = if (sheet.isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                             contentDescription = if (sheet.isSaved) "已在生词本中" else "保存生词",
-                            tint = if (sheet.isSaved) Primary600 else subColor,
+                            tint = when {
+                                sheet.isSaved -> Primary600
+                                !sheet.canSave && !sheet.isLoading -> subColor.copy(alpha = 0.35f)
+                                else -> subColor
+                            },
                             modifier = Modifier.size(20.dp)
                         )
                     }

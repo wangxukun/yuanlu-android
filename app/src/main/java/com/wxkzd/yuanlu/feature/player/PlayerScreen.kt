@@ -55,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,9 +84,11 @@ import com.wxkzd.yuanlu.core.auth.Permissions
 import com.wxkzd.yuanlu.core.media.EpisodeDownloadManager
 import com.wxkzd.yuanlu.core.media.EpisodeDownloadState
 import com.wxkzd.yuanlu.domain.model.Comment
+import com.wxkzd.yuanlu.domain.model.DeepDiveSentenceSource
 import com.wxkzd.yuanlu.domain.model.Episode
 import com.wxkzd.yuanlu.domain.model.Subtitle
 import com.wxkzd.yuanlu.domain.model.TranscriptPdfFile
+import com.wxkzd.yuanlu.feature.vocabulary.VocabularySheet
 import java.io.File
 import com.wxkzd.yuanlu.ui.components.BookmarkBorderIcon
 import com.wxkzd.yuanlu.ui.components.BookmarkIcon
@@ -186,7 +189,13 @@ fun PlayerScreen(
     val activeSubtitleIndex by viewModel.activeSubtitleIndex.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
     val pendingPdfExport by viewModel.pendingPdfExport.collectAsStateWithLifecycle()
+    val wordSheet by viewModel.wordSheet.collectAsStateWithLifecycle()
+    val deepDiveAudio by viewModel.deepDiveAudio.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.stopDeepDiveAudio() }
+    }
 
     var pdfToSave by remember { mutableStateOf<TranscriptPdfFile?>(null) }
     var commentToDelete by remember { mutableStateOf<Comment?>(null) }
@@ -290,9 +299,15 @@ fun PlayerScreen(
                     onRequestRemoveDownload = { showRemoveDownloadDialog = true },
                     onOpenTranscript = viewModel::openTranscriptEntry,
                     onDeepDiveHeaderClick = viewModel::onDeepDiveHeaderClick,
+                    onCollapseDeepDive = viewModel::onCollapseDeepDive,
                     onDeepDiveChipClick = viewModel::onDeepDiveChipClick,
                     onPickDeepDiveQuizOption = viewModel::pickDeepDiveQuizOption,
                     onRetryDeepDive = viewModel::loadDeepDive,
+                    deepDiveAudio = deepDiveAudio,
+                    onPronounceDeepDiveWord = viewModel::onPronounceDeepDiveWord,
+                    onLookupDeepDiveWord = viewModel::onDeepDiveWordLookup,
+                    onPlayDeepDiveSentence = viewModel::onPlayDeepDiveSentence,
+                    onToggleDeepDiveSentenceBookmark = viewModel::onToggleDeepDiveSentenceBookmark,
                     onTranslateTitle = viewModel::translateTitle,
                     onTranslateDescription = viewModel::translateDescription,
                     onSubmitComment = viewModel::submitComment,
@@ -352,12 +367,22 @@ fun PlayerScreen(
         }
     }
 
-    // ---- 剧集侧会员触墙弹窗（AI 精讲 / 音频下载 / 专享剧集） ----
+    // ---- 剧集侧会员触墙弹窗（AI 精讲 / 音频下载 / 专享剧集 / 词句配额） ----
     uiState.premiumModalSource?.let { source ->
         PremiumModalDialog(
             source = source,
             onDismiss = viewModel::dismissPremiumModal,
             onSubscribe = onOpenSubscription
+        )
+    }
+
+    // ---- AI 精讲查词弹窗（收藏成功后全局自动关闭） ----
+    wordSheet?.let { sheet ->
+        VocabularySheet(
+            sheet = sheet,
+            episodeTitle = uiState.episode?.title,
+            onSave = viewModel::onSaveWordFromSheet,
+            onClose = viewModel::onCloseWordSheet
         )
     }
 
@@ -474,9 +499,15 @@ private fun EpisodeDetailContent(
     onRequestRemoveDownload: () -> Unit,
     onOpenTranscript: () -> Unit,
     onDeepDiveHeaderClick: () -> Unit,
+    onCollapseDeepDive: () -> Unit,
     onDeepDiveChipClick: (String) -> Unit,
     onPickDeepDiveQuizOption: (Int, Int) -> Unit,
     onRetryDeepDive: () -> Unit,
+    deepDiveAudio: DeepDiveAudioState?,
+    onPronounceDeepDiveWord: (key: String, word: String, accent: String) -> Unit,
+    onLookupDeepDiveWord: (word: String, contextEn: String, contextCn: String, timestampSec: Double, requireDefinition: Boolean) -> Unit,
+    onPlayDeepDiveSentence: (key: String, source: DeepDiveSentenceSource) -> Unit,
+    onToggleDeepDiveSentenceBookmark: (text: String, translation: String?, source: DeepDiveSentenceSource) -> Unit,
     onTranslateTitle: () -> Unit,
     onTranslateDescription: () -> Unit,
     onSubmitComment: (String, Int?) -> Unit,
@@ -785,16 +816,26 @@ private fun EpisodeDetailContent(
                 error = state.deepDiveError,
                 activeFilter = state.deepDiveFilter,
                 quizAnswers = state.deepDiveQuizAnswers,
+                savedWords = state.deepDiveSavedWords,
+                savedSubtitleIds = state.deepDiveSavedSubtitleIds,
+                savedRanges = state.deepDiveSavedRanges,
+                pendingSentenceKeys = state.deepDivePendingSentenceKeys,
+                activeAudio = deepDiveAudio,
                 onHeaderClick = {
                     if (!state.isLoggedIn) onLogin()
                     onDeepDiveHeaderClick()
                 },
+                onCollapse = onCollapseDeepDive,
                 onChipClick = { key ->
                     if (!state.isLoggedIn) onLogin()
                     onDeepDiveChipClick(key)
                 },
                 onPickQuizOption = onPickDeepDiveQuizOption,
-                onRetry = onRetryDeepDive
+                onRetry = onRetryDeepDive,
+                onPronounceWord = onPronounceDeepDiveWord,
+                onLookupWord = onLookupDeepDiveWord,
+                onPlaySentence = onPlayDeepDiveSentence,
+                onToggleSentenceBookmark = onToggleDeepDiveSentenceBookmark
             )
         }
 

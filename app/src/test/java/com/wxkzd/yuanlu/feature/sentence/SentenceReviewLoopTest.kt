@@ -390,7 +390,8 @@ class SentenceReviewLoopTest {
             startTime: Double,
             endTime: Double,
             enText: String,
-            zhText: String?
+            zhText: String?,
+            matchByRange: Boolean
         ): Result<SentenceToggleResult> = nextToggleResult ?: Result.Success(SentenceToggleResult(saved = true))
 
         override suspend fun getSavedSentences(): Result<List<SavedSentence>> = Result.Success(list.toList())

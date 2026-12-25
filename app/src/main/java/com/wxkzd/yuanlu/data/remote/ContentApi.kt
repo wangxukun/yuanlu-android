@@ -150,11 +150,12 @@ interface ContentApi {
         @Query("format") format: String = "A5"
     ): Response<ResponseBody>
 
-    /** AI 精讲探测/生成：probe=1 仅查缓存，缺省生成完整精讲；403/404/422/503 返回业务码 */
+    /** AI 精讲探测/生成：probe=1 仅查缓存，details=1 回链字幕时间轴与译文；403/404/422/503 返回业务码 */
     @GET("api/episode/deep-dive")
     suspend fun episodeDeepDive(
         @Query("episodeid") episodeid: String,
-        @Query("probe") probe: Int? = null
+        @Query("probe") probe: Int? = null,
+        @Query("details") details: Int? = null
     ): DeepDiveResponseDto
 
     /** 裸对象：有道文本翻译（definition 为译文），需登录且有每日配额 */

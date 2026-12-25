@@ -239,7 +239,7 @@ class ContentRepositoryImpl internal constructor(
 
     override suspend fun getEpisodeDeepDive(episodeid: String): Result<com.wxkzd.yuanlu.domain.model.DeepDiveResult> =
         callJsonError(forbiddenFallback = "AI 精讲仅对会员开放") {
-            val response = api.episodeDeepDive(episodeid = episodeid, probe = null)
+            val response = api.episodeDeepDive(episodeid = episodeid, probe = null, details = 1)
             val result = response.toResultOrNull()
             if (!response.success || result == null) {
                 throw IOException(response.message ?: response.error ?: "AI 精讲生成失败，请稍后重试")
@@ -354,7 +354,8 @@ class ContentRepositoryImpl internal constructor(
     override suspend fun lookupWord(word: String): Result<DictEntry> =
         withContext(Dispatchers.IO) {
             try {
-                val response = api.lookupWord(word)
+                val encodedWord = java.net.URLEncoder.encode(word.trim(), "UTF-8").replace("+", "%20")
+                val response = api.lookupWord(encodedWord)
                 val data = response.data
                 if (response.success && data != null) {
                     Result.Success(data.toDomain())
@@ -592,7 +593,8 @@ class ContentRepositoryImpl internal constructor(
         startTime: Double,
         endTime: Double,
         enText: String,
-        zhText: String?
+        zhText: String?,
+        matchByRange: Boolean
     ): Result<com.wxkzd.yuanlu.domain.model.SentenceToggleResult> = callJsonError(
         forbiddenFallback = "句子本免费容量已满，升级会员解锁无限收藏"
     ) {
@@ -603,7 +605,8 @@ class ContentRepositoryImpl internal constructor(
                 startTime = startTime,
                 endTime = endTime,
                 enText = enText,
-                zhText = zhText
+                zhText = zhText,
+                matchByRange = if (matchByRange) true else null
             )
         )
         val data = response.data

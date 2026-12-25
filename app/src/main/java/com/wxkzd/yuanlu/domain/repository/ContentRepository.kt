@@ -156,7 +156,8 @@ interface ContentRepository {
         startTime: Double,
         endTime: Double,
         enText: String,
-        zhText: String?
+        zhText: String?,
+        matchByRange: Boolean = false
     ): Result<com.wxkzd.yuanlu.domain.model.SentenceToggleResult> =
         Result.Error(600, "not implemented")
 

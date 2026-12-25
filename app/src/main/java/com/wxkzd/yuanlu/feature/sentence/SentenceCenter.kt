@@ -35,15 +35,33 @@ class SentenceCenter internal constructor(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     )
 
+    companion object {
+        /** 跨字幕区间引文的唯一键（subtitleId == null 时对齐 Web rangeKey 语义） */
+        fun rangeKey(startTime: Double, endTime: Double, enText: String): String {
+            val s = kotlin.math.round(startTime * 1000.0).toLong()
+            val e = kotlin.math.round(endTime * 1000.0).toLong()
+            return "$s|$e|${enText.trim()}"
+        }
+    }
+
     data class BookmarkKey(val episodeid: String, val subtitleId: Int)
+    data class RangeBookmarkKey(val episodeid: String, val rangeKey: String)
 
     /** 剧集维度的已收藏字幕 ID 集合（episodeid -> Set<subtitleId>） */
     private val _savedSubtitleIdsByEpisode = MutableStateFlow<Map<String, Set<Int>>>(emptyMap())
     val savedSubtitleIdsByEpisode: StateFlow<Map<String, Set<Int>>> = _savedSubtitleIdsByEpisode.asStateFlow()
 
+    /** 剧集维度的跨字幕区间收藏键集合（episodeid -> Set<rangeKey>，供 AI 精讲引文使用） */
+    private val _savedRangesByEpisode = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    val savedRangesByEpisode: StateFlow<Map<String, Set<String>>> = _savedRangesByEpisode.asStateFlow()
+
     /** 在途的书签切换键，防连点并发乱序 */
     private val _pendingKeys = MutableStateFlow<Set<BookmarkKey>>(emptySet())
     val pendingKeys: StateFlow<Set<BookmarkKey>> = _pendingKeys.asStateFlow()
+
+    /** 在途的跨字幕区间书签切换键 */
+    private val _pendingRangeKeys = MutableStateFlow<Set<RangeBookmarkKey>>(emptySet())
+    val pendingRangeKeys: StateFlow<Set<RangeBookmarkKey>> = _pendingRangeKeys.asStateFlow()
 
     /** 全量收藏句子列表（按服务端 createAt desc，跨句子本与刷句卡流共享） */
     private val _sentences = MutableStateFlow<List<SavedSentence>>(emptyList())
@@ -80,18 +98,23 @@ class SentenceCenter internal constructor(
     /** 登出或切换账号时清空内存态，避免跨账号污染 */
     fun clear() {
         _savedSubtitleIdsByEpisode.value = emptyMap()
+        _savedRangesByEpisode.value = emptyMap()
         _pendingKeys.value = emptySet()
+        _pendingRangeKeys.value = emptySet()
         _sentences.value = emptyList()
         _allTags.value = emptyList()
         _lastSavedSentence.value = null
     }
 
-    /** 加载单集的句子书签状态（精听页/语音评测页进入时调用） */
+    /** 加载单集的句子书签状态（精听页/语音评测页/剧集精讲进入时调用） */
     suspend fun loadEpisodeKeys(episodeid: String): Result<Unit> {
         if (episodeid.isBlank()) return Result.Success(Unit)
         return when (val res = repository.getSentenceKeys(episodeid)) {
             is Result.Success -> {
                 _savedSubtitleIdsByEpisode.update { it + (episodeid to res.data.subtitleIds) }
+                _savedRangesByEpisode.update {
+                    it + (episodeid to res.data.ranges.map { r -> rangeKey(r.startTime, r.endTime, r.enText) }.toSet())
+                }
                 if (res.data.allTags.isNotEmpty()) {
                     _allTags.value = res.data.allTags
                 }
@@ -117,7 +140,7 @@ class SentenceCenter internal constructor(
     }
 
     /**
-     * 切换句子收藏（精听页与语音评测页共用入口）：
+     * 切换句子收藏（精听页、语音评测页与 AI 精讲共用入口）：
      * 立即乐观翻转书签态；失败（网络异常/403 容量上限/服务端错误）完整回滚并发送提示。
      */
     suspend fun toggleSave(
@@ -126,18 +149,30 @@ class SentenceCenter internal constructor(
         startTime: Double,
         endTime: Double,
         enText: String,
-        zhText: String?
+        zhText: String?,
+        matchByRange: Boolean = false
     ): Result<Boolean> {
         if (episodeid.isBlank() || enText.isBlank()) {
             return Result.Error(400, "缺少句子信息")
         }
         val key = subtitleId?.let { BookmarkKey(episodeid, it) }
+        val rKeyStr = if (subtitleId == null && matchByRange) rangeKey(startTime, endTime, enText) else null
+        val rKey = rKeyStr?.let { RangeBookmarkKey(episodeid, it) }
         if (key != null && key in _pendingKeys.value) {
             return Result.Success(isSaved(episodeid, subtitleId))
         }
+        if (rKey != null && rKey in _pendingRangeKeys.value) {
+            val savedNow = rKeyStr in (_savedRangesByEpisode.value[episodeid] ?: emptySet())
+            return Result.Success(savedNow)
+        }
 
         val prevEpisodeSet = _savedSubtitleIdsByEpisode.value[episodeid] ?: emptySet()
-        val wasSaved = subtitleId != null && subtitleId in prevEpisodeSet
+        val prevRangeSet = _savedRangesByEpisode.value[episodeid] ?: emptySet()
+        val wasSaved = when {
+            subtitleId != null -> subtitleId in prevEpisodeSet
+            rKeyStr != null -> rKeyStr in prevRangeSet
+            else -> false
+        }
         val prevSentences = _sentences.value
 
         // 乐观更新
@@ -147,6 +182,19 @@ class SentenceCenter internal constructor(
             _savedSubtitleIdsByEpisode.update { it + (episodeid to optimisticSet) }
             if (wasSaved) {
                 _sentences.update { list -> list.filterNot { it.episodeid == episodeid && it.subtitleId == subtitleId } }
+            }
+        } else if (rKey != null) {
+            _pendingRangeKeys.update { it + rKey }
+            val optimisticRanges = if (wasSaved) prevRangeSet - rKeyStr else prevRangeSet + rKeyStr
+            _savedRangesByEpisode.update { it + (episodeid to optimisticRanges) }
+            if (wasSaved) {
+                _sentences.update { list ->
+                    list.filterNot {
+                        it.episodeid == episodeid &&
+                            it.subtitleId == null &&
+                            rangeKey(it.startTime, it.endTime, it.enText) == rKeyStr
+                    }
+                }
             }
         }
 
@@ -158,7 +206,8 @@ class SentenceCenter internal constructor(
                     startTime = startTime,
                     endTime = endTime,
                     enText = enText,
-                    zhText = zhText
+                    zhText = zhText,
+                    matchByRange = matchByRange
                 )
             ) {
                 is Result.Success -> {
@@ -168,6 +217,12 @@ class SentenceCenter internal constructor(
                         _savedSubtitleIdsByEpisode.update { map ->
                             val cur = map[episodeid] ?: emptySet()
                             val next = if (saved) cur + subtitleId else cur - subtitleId
+                            map + (episodeid to next)
+                        }
+                    } else if (rKeyStr != null) {
+                        _savedRangesByEpisode.update { map ->
+                            val cur = map[episodeid] ?: emptySet()
+                            val next = if (saved) cur + rKeyStr else cur - rKeyStr
                             map + (episodeid to next)
                         }
                     }
@@ -180,6 +235,14 @@ class SentenceCenter internal constructor(
                         _sentences.update { list ->
                             list.filterNot { it.episodeid == episodeid && it.subtitleId == subtitleId }
                         }
+                    } else if (!saved && rKeyStr != null) {
+                        _sentences.update { list ->
+                            list.filterNot {
+                                it.episodeid == episodeid &&
+                                    it.subtitleId == null &&
+                                    rangeKey(it.startTime, it.endTime, it.enText) == rKeyStr
+                            }
+                        }
                     }
                     _revision.update { it + 1 }
                     _messages.tryEmit(if (saved) "已收藏该句子" else "已取消收藏")
@@ -188,6 +251,7 @@ class SentenceCenter internal constructor(
                 is Result.Error -> {
                     // 完整回滚；403 容量上限由宿主 ViewModel 统一弹 sentence_quota 触墙弹窗，不再重复弹 Toast
                     _savedSubtitleIdsByEpisode.update { it + (episodeid to prevEpisodeSet) }
+                    _savedRangesByEpisode.update { it + (episodeid to prevRangeSet) }
                     _sentences.value = prevSentences
                     if (res.code != 403) {
                         _messages.tryEmit(res.message.ifBlank { "收藏操作失败" })
@@ -196,6 +260,7 @@ class SentenceCenter internal constructor(
                 }
                 Result.NetworkError -> {
                     _savedSubtitleIdsByEpisode.update { it + (episodeid to prevEpisodeSet) }
+                    _savedRangesByEpisode.update { it + (episodeid to prevRangeSet) }
                     _sentences.value = prevSentences
                     _messages.tryEmit("网络错误，收藏操作已撤销")
                     Result.NetworkError
@@ -204,6 +269,9 @@ class SentenceCenter internal constructor(
         } finally {
             if (key != null) {
                 _pendingKeys.update { it - key }
+            }
+            if (rKey != null) {
+                _pendingRangeKeys.update { it - rKey }
             }
         }
     }
@@ -250,12 +318,19 @@ class SentenceCenter internal constructor(
         val target = _sentences.value.firstOrNull { it.id == id }
         val prevSentences = _sentences.value
         val prevMap = _savedSubtitleIdsByEpisode.value
+        val prevRangeMap = _savedRangesByEpisode.value
 
         _sentences.update { list -> list.filterNot { it.id == id } }
         if (target?.subtitleId != null) {
             _savedSubtitleIdsByEpisode.update { map ->
                 val cur = map[target.episodeid] ?: emptySet()
                 map + (target.episodeid to (cur - target.subtitleId))
+            }
+        } else if (target != null) {
+            val rk = rangeKey(target.startTime, target.endTime, target.enText)
+            _savedRangesByEpisode.update { map ->
+                val cur = map[target.episodeid] ?: emptySet()
+                map + (target.episodeid to (cur - rk))
             }
         }
 
@@ -269,12 +344,14 @@ class SentenceCenter internal constructor(
             is Result.Error -> {
                 _sentences.value = prevSentences
                 _savedSubtitleIdsByEpisode.value = prevMap
+                _savedRangesByEpisode.value = prevRangeMap
                 _messages.tryEmit(res.message.ifBlank { "删除失败" })
                 res
             }
             Result.NetworkError -> {
                 _sentences.value = prevSentences
                 _savedSubtitleIdsByEpisode.value = prevMap
+                _savedRangesByEpisode.value = prevRangeMap
                 _messages.tryEmit("网络错误，删除已撤销")
                 Result.NetworkError
             }
@@ -327,15 +404,26 @@ class SentenceCenter internal constructor(
 
     private fun rebuildEpisodeIndexFromList(list: List<SavedSentence>) {
         val grouped = HashMap<String, MutableSet<Int>>()
+        val groupedRanges = HashMap<String, MutableSet<String>>()
         for (item in list) {
-            val subId = item.subtitleId ?: continue
-            grouped.getOrPut(item.episodeid) { LinkedHashSet() }.add(subId)
+            val subId = item.subtitleId
+            if (subId != null) {
+                grouped.getOrPut(item.episodeid) { LinkedHashSet() }.add(subId)
+            } else {
+                groupedRanges.getOrPut(item.episodeid) { LinkedHashSet() }
+                    .add(rangeKey(item.startTime, item.endTime, item.enText))
+            }
         }
         _savedSubtitleIdsByEpisode.update { existing ->
             val merged = existing.toMutableMap()
-            // 仅覆盖全量列表已知映射，并清除列表中已清空的剧集书签
             merged.keys.forEach { epId -> merged[epId] = grouped[epId] ?: emptySet() }
             grouped.forEach { (epId, ids) -> merged[epId] = ids }
+            merged
+        }
+        _savedRangesByEpisode.update { existing ->
+            val merged = existing.toMutableMap()
+            merged.keys.forEach { epId -> merged[epId] = groupedRanges[epId] ?: emptySet() }
+            groupedRanges.forEach { (epId, keys) -> merged[epId] = keys }
             merged
         }
     }

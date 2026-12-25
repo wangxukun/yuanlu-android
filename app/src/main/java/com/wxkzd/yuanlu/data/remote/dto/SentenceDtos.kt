@@ -57,12 +57,27 @@ data class SentenceListResponseDto(
 )
 
 @Serializable
+data class SentenceKeysRangeDto(
+    val startTime: Double = 0.0,
+    val endTime: Double = 0.0,
+    val enText: String = ""
+)
+
+@Serializable
 data class SentenceKeysDataDto(
     val subtitleIds: List<Int> = emptyList(),
+    val ranges: List<SentenceKeysRangeDto> = emptyList(),
     val allTags: List<String> = emptyList()
 ) {
     fun toDomain() = SentenceKeysResult(
         subtitleIds = subtitleIds.toSet(),
+        ranges = ranges.map {
+            com.wxkzd.yuanlu.domain.model.SavedSentenceRange(
+                startTime = it.startTime,
+                endTime = it.endTime,
+                enText = it.enText
+            )
+        },
         allTags = allTags
     )
 }
@@ -81,7 +96,8 @@ data class ToggleSentenceRequestDto(
     val startTime: Double,
     val endTime: Double,
     val enText: String,
-    val zhText: String? = null
+    val zhText: String? = null,
+    val matchByRange: Boolean? = null
 )
 
 @Serializable

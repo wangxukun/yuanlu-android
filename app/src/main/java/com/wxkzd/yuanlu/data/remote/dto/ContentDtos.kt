@@ -304,15 +304,32 @@ data class DeepDiveVocabularyDto(
 )
 
 @Serializable
+data class DeepDiveSentenceSourceDto(
+    val subtitleId: Int? = null,
+    val startTime: Double = 0.0,
+    val endTime: Double = 0.0
+) {
+    fun toDomain() = com.wxkzd.yuanlu.domain.model.DeepDiveSentenceSource(
+        subtitleId = subtitleId,
+        startTime = startTime,
+        endTime = endTime
+    )
+}
+
+@Serializable
 data class DeepDiveSentenceDto(
     val text: String = "",
-    val analysis: String = ""
+    val analysis: String = "",
+    val translation: String? = null,
+    val source: DeepDiveSentenceSourceDto? = null
 )
 
 @Serializable
 data class DeepDiveShadowingDto(
     val text: String = "",
-    val reason: String? = null
+    val reason: String? = null,
+    val translation: String? = null,
+    val source: DeepDiveSentenceSourceDto? = null
 )
 
 @Serializable
@@ -332,8 +349,22 @@ data class DeepDiveContentDto(
 ) {
     fun toDomain() = DeepDiveContent(
         vocabulary = vocabulary.map { DeepDiveVocabularyItem(it.word, it.phonetic, it.meaning, it.reason) },
-        sentences = sentences.map { DeepDiveSentenceItem(it.text, it.analysis) },
-        shadowing = shadowing.map { DeepDiveShadowingItem(it.text, it.reason) },
+        sentences = sentences.map {
+            DeepDiveSentenceItem(
+                text = it.text,
+                analysis = it.analysis,
+                translation = it.translation?.takeIf { t -> t.isNotBlank() },
+                source = it.source?.toDomain()
+            )
+        },
+        shadowing = shadowing.map {
+            DeepDiveShadowingItem(
+                text = it.text,
+                reason = it.reason,
+                translation = it.translation?.takeIf { t -> t.isNotBlank() },
+                source = it.source?.toDomain()
+            )
+        },
         quiz = quiz.map { DeepDiveQuizItem(it.question, it.options, it.answer, it.explanation) }
     )
 }
